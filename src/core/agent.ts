@@ -1,31 +1,39 @@
-import { readFileSync } from "node:fs";
+import { existsSync, readFileSync } from "node:fs";
 import { randomUUID } from "node:crypto";
-import { executeTool, type AnyTool } from "./tool.js";
+import { executeTool, type AnyTool, type ToolResult } from "./tool.js";
+import { procesarMensajeUsuario } from "./confirmaciones.js";
+import { registrarLog } from "../domain/orden.js";
 import { availableProviders, createProvider, defaultProvider, LLMError, type LLMProvider, type ProviderId, type ToolCall, type ToolOutcome } from "./llm.js";
 
-/** Eventos que el backend devuelve al frontend para pintar el ciclo del agente. */
+/** Eventos que el backend devuelve al front para pintar el ciclo del agente. */
 export type AgentEvent =
+  | { type: "user"; text: string }
   | { type: "text"; text: string }
   | { type: "tool_call"; id: string; name: string; input: unknown }
   | { type: "tool_result"; id: string; name: string; ok: boolean; output: unknown }
-  | { type: "confirmation_required"; id: string; name: string; input: unknown; summary: string }
+  | { type: "confirmation_required"; id: string; name: string; caso: string; summary: string }
   | { type: "error"; message: string }
   | { type: "usage"; provider: string; model: string; input_tokens: number; output_tokens: number; cache_read_input_tokens: number; costUSD: number; priceLabel?: string };
 
-interface Pending { raw: unknown; done: ToolOutcome[]; waiting: ToolCall[] }
-interface Session { id: string; provider: ProviderId; history: unknown[]; pending?: Pending; usage: { input: number; output: number; cacheRead: number } }
+interface Session { id: string; provider: ProviderId; history: unknown[]; events: AgentEvent[]; usage: { input: number; output: number; cacheRead: number } }
 
-export interface AgentConfig { promptPath: string; tools: AnyTool[]; maxIterations?: number }
+export interface AgentConfig { promptPath: string; knowledgePaths?: string[]; tools: AnyTool[]; directory?: string }
+
+const num = (v: string | undefined, d: number) => (Number(v) > 0 ? Number(v) : d);
 
 export class Agent {
   private sessions = new Map<string, Session>();
   private providers = new Map<ProviderId, LLMProvider>();
   private system: string;
-  private maxIterations: number;
+  readonly maxIterations = num(process.env.MAX_ITERACIONES, 25);
+  readonly maxTokensSesion = num(process.env.MAX_TOKENS_SESION, 300_000);
+  private directory: string;
 
   constructor(private cfg: AgentConfig) {
-    this.system = readFileSync(cfg.promptPath, "utf8");
-    this.maxIterations = cfg.maxIterations ?? 15;
+    // Comportamiento (agent/prompt.md) + conocimiento del proceso (src/knowledge/*.md), separados del código.
+    const conocimiento = (cfg.knowledgePaths ?? []).filter((p) => existsSync(p)).map((p) => readFileSync(p, "utf8"));
+    this.system = [readFileSync(cfg.promptPath, "utf8"), ...conocimiento.map((k) => `\n\n---\n# Conocimiento del proceso\n\n${k}`)].join("");
+    this.directory = cfg.directory ?? process.cwd();
   }
 
   private provider(id: ProviderId): LLMProvider {
@@ -36,75 +44,56 @@ export class Agent {
 
   info() {
     const av = availableProviders();
+    const def = defaultProvider();
     return {
-      default: defaultProvider(),
+      provider: def,
+      model: this.provider(def).model,
+      default: def,
       providers: (["anthropic", "gemini"] as ProviderId[]).map((id) => ({ id, available: av.includes(id), model: this.provider(id).model })),
+      limites: { maxIteraciones: this.maxIterations, maxTokensSesion: this.maxTokensSesion },
     };
   }
 
   newSession(provider?: ProviderId): { sessionId: string; provider: ProviderId; model: string } {
     const id = randomUUID();
     const p = provider ?? defaultProvider();
-    this.sessions.set(id, { id, provider: p, history: this.provider(p).newHistory(), usage: { input: 0, output: 0, cacheRead: 0 } });
+    this.sessions.set(id, { id, provider: p, history: this.provider(p).newHistory(), events: [], usage: { input: 0, output: 0, cacheRead: 0 } });
     return { sessionId: id, provider: p, model: this.provider(p).model };
   }
 
-  private get(id: string): Session {
-    let s = this.sessions.get(id);
-    if (!s) { s = { id, provider: defaultProvider(), history: [], usage: { input: 0, output: 0, cacheRead: 0 } }; this.sessions.set(id, s); }
-    return s;
+  /** GET /api/sessions/:id — historial visible completo (mensajes, herramientas, confirmaciones). */
+  historial(id: string) {
+    const s = this.sessions.get(id);
+    return s ? { sessionId: s.id, provider: s.provider, usage: s.usage, events: s.events } : null;
   }
 
-  /** Las sesiones viven en memoria: un reinicio o redespliegue del servidor las borra. */
-  private lost(id: string) { return !this.sessions.has(id); }
   static readonly LOST = "Esta conversación ya no existe en el servidor (se reinició o se volvió a desplegar). Pulsa «Nueva» y repite la solicitud; no se ejecutó ninguna acción.";
 
-  hasPending(id: string) { return !!this.sessions.get(id)?.pending; }
-
-  /** Mensaje del usuario → corre el ciclo hasta terminar o hasta necesitar confirmación humana. */
+  /** Mensaje del usuario → corre el ciclo hasta responder. Las confirmaciones viajan como mensajes (CA3). */
   async chat(sessionId: string, text: string): Promise<AgentEvent[]> {
-    if (this.lost(sessionId)) return [{ type: "error", message: Agent.LOST }];
-    const s = this.get(sessionId);
-    if (s.pending) return [{ type: "error", message: "Hay una acción pendiente de confirmación. Apruébala o recházala primero." }];
-    if (!availableProviders().includes(s.provider)) {
-      return [{ type: "error", message: s.provider === "gemini" ? "Falta GEMINI_API_KEYS en el servidor." : "Falta ANTHROPIC_API_KEY en el servidor." }];
-    }
+    const s = this.sessions.get(sessionId);
+    if (!s) return [{ type: "error", message: Agent.LOST }];
+    s.events.push({ type: "user", text });
+    if (!availableProviders().includes(s.provider)) return this.emit(s, [{ type: "error", message: s.provider === "gemini" ? "Falta GEMINI_API_KEYS en el servidor." : "Falta ANTHROPIC_API_KEY en el servidor." }]);
+    if (s.usage.input + s.usage.output >= this.maxTokensSesion) return this.emit(s, [{ type: "error", message: `Se alcanzó el tope de ${this.maxTokensSesion.toLocaleString("es-CO")} tokens de esta sesión. Pulsa «Nueva» para continuar.` }]);
+
+    // Solo un mensaje del usuario puede confirmar un caso pendiente (el modelo no puede auto-confirmarse).
+    const confirmados = procesarMensajeUsuario(sessionId, text);
     const p = this.provider(s.provider);
     const mark = s.history.length;
-    p.pushUser(s.history, text);
+    p.pushUser(s.history, confirmados.length ? `${text}\n\n[Sistema: el usuario confirmó ${confirmados.join(", ")}. Ya puedes llamar oc_crear con confirmado=true para esos casos.]` : text);
     const events = await this.loop(s);
-    // Si el primer paso falló por la API, se deshace el mensaje para poder reintentar limpio
+    // Si el primer paso falló por la API, se deshace el mensaje para poder reintentar limpio (CA5: la sesión no muere).
     if (events.length && events.every((e) => e.type === "error") && s.history.length === mark + 1) s.history.length = mark;
-    return events;
+    return this.emit(s, events);
   }
 
-  /** Decisión humana sobre las herramientas pausadas. */
-  async confirm(sessionId: string, approved: boolean, comment?: string): Promise<AgentEvent[]> {
-    if (this.lost(sessionId)) return [{ type: "error", message: Agent.LOST }];
-    const s = this.get(sessionId);
-    const pend = s.pending;
-    if (!pend) return [{ type: "error", message: "No hay acciones pendientes." }];
-    s.pending = undefined;
-    const events: AgentEvent[] = [];
-    const results = [...pend.done];
-    for (const tc of pend.waiting) {
-      if (approved) {
-        const r = await executeTool(this.cfg.tools, tc.name, tc.input);
-        events.push({ type: "tool_result", id: tc.id, name: tc.name, ok: r.ok, output: r.ok ? r.data : r.error });
-        results.push(outcome(tc, r));
-      } else {
-        const msg = `El usuario RECHAZÓ la acción ${tc.name}.${comment ? ` Comentario: ${comment}` : ""} No la ejecutes de nuevo sin una nueva instrucción.`;
-        events.push({ type: "tool_result", id: tc.id, name: tc.name, ok: false, output: msg });
-        results.push({ id: tc.id, name: tc.name, ok: false, content: msg });
-      }
-    }
-    this.provider(s.provider).pushTurn(s.history, pend.raw, inRequestOrder(results, pend));
-    return [...events, ...(await this.loop(s))];
-  }
+  private emit(s: Session, events: AgentEvent[]) { s.events.push(...events); return events; }
 
   private async loop(s: Session): Promise<AgentEvent[]> {
     const p = this.provider(s.provider);
     const events: AgentEvent[] = [];
+    const ctx = { directory: this.directory, sessionId: s.id };
     for (let i = 0; i < this.maxIterations; i++) {
       let step;
       try { step = await p.step(s.history); }
@@ -123,37 +112,30 @@ export class Agent {
         return events;
       }
 
-      // Lectura → se ejecuta ya; efecto → pausa para el humano
       const done: ToolOutcome[] = [];
-      const waiting: ToolCall[] = [];
       for (const tc of step.toolCalls) {
         events.push({ type: "tool_call", id: tc.id, name: tc.name, input: tc.input });
-        const def = this.cfg.tools.find((t) => t.name === tc.name);
-        if (def?.requiresConfirmation) {
-          waiting.push(tc);
-          let summary = tc.name;
-          try { const parsed = def.schema.safeParse(tc.input); if (parsed.success && def.confirmationSummary) summary = def.confirmationSummary(parsed.data); } catch { /* opcional */ }
-          events.push({ type: "confirmation_required", id: tc.id, name: tc.name, input: tc.input, summary });
-        } else {
-          const r = await executeTool(this.cfg.tools, tc.name, tc.input);
-          events.push({ type: "tool_result", id: tc.id, name: tc.name, ok: r.ok, output: r.ok ? r.data : r.error });
-          done.push(outcome(tc, r));
-        }
+        const r = await executeTool(this.cfg.tools, tc.name, tc.input, ctx);
+        events.push({ type: "tool_result", id: tc.id, name: tc.name, ok: r.ok, output: r.ok ? r.data : r });
+        registrarLog(this.directory, { sessionId: s.id, herramienta: tc.name, args: tc.input, ok: r.ok, resumen: r.ok ? "ok" : String(r.error).slice(0, 200) });
+        const conf = pideConfirmacion(r);
+        if (conf) events.push({ type: "confirmation_required", id: tc.id, name: tc.name, caso: conf.caso, summary: conf.resumen });
+        done.push(outcome(tc, r));
       }
-      if (waiting.length) { s.pending = { raw: step.raw, done, waiting }; return events; }
       p.pushTurn(s.history, step.raw, done);
+      if (s.usage.input + s.usage.output >= this.maxTokensSesion) { events.push({ type: "error", message: "Se alcanzó el tope de tokens de la sesión." }); return events; }
     }
-    events.push({ type: "error", message: `Se alcanzó el máximo de ${this.maxIterations} iteraciones del agente.` });
+    events.push({ type: "error", message: `Se alcanzó el tope de ${this.maxIterations} iteraciones en este turno. Pide al agente que resuma lo que tiene y lo que falta.` });
     return events;
   }
 }
 
-function outcome(tc: ToolCall, r: { ok: true; data: unknown } | { ok: false; error: string }): ToolOutcome {
-  return r.ok ? { id: tc.id, name: tc.name, ok: true, content: JSON.stringify(r.data, null, 2) } : { id: tc.id, name: tc.name, ok: false, content: r.error };
+function pideConfirmacion(r: ToolResult): { caso: string; resumen: string } | null {
+  if (r.ok || r.requiere_confirmacion !== true) return null;
+  const confs = Array.isArray(r.confirmaciones) ? (r.confirmaciones as { codigo: string; detalle: string }[]) : [];
+  return { caso: String(r.caso ?? ""), resumen: confs.map((c) => `${c.codigo}: ${c.detalle}`).join("\n") };
 }
 
-/** Devuelve los resultados en el mismo orden en que el modelo pidió las herramientas (Gemini empareja por orden). */
-function inRequestOrder(results: ToolOutcome[], pend: Pending): ToolOutcome[] {
-  const ids = (pend.raw as { _ids?: string[] })?._ids ?? [...pend.done, ...pend.waiting].map((x) => x.id);
-  return [...results].sort((a, b) => ids.indexOf(a.id) - ids.indexOf(b.id));
+function outcome(tc: ToolCall, r: ToolResult): ToolOutcome {
+  return r.ok ? { id: tc.id, name: tc.name, ok: true, content: JSON.stringify(r.data, null, 2) } : { id: tc.id, name: tc.name, ok: false, content: JSON.stringify(r) };
 }

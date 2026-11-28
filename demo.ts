@@ -1,66 +1,85 @@
 /**
- * demo.ts — Verificación determinista SIN modelo de lenguaje.
- * Recorre las 6 solicitudes llamando directamente a las herramientas (las mismas que usa el agente)
- * y simula la decisión humana: aprueba OC solo para APTA_PARA_OC y, para REQUIERE_REVISION,
- * registra una excepción justificada (como haría un analista).
- *
- *   npx tsx demo.ts            # ejecución normal
- *   npx tsx demo.ts --json     # salida JSON para pruebas automatizadas
+ * demo.ts — verificación SIN modelo de lenguaje (PRD 6.6).
+ * Procesa los 6 casos llamando directamente a las herramientas de src/tools/oc.ts.
+ * Muestra idempotencia (sol-001 dos veces) y confirmación explícita (sol-004, y también sol-005 / sol-006).
+ *   npx tsx demo.ts        (o: bun run demo.ts)
  */
-import { executeTool } from "./src/core/tool.js";
+import { rmSync, readFileSync } from "node:fs";
+import { join } from "node:path";
+import { executeTool, type ToolResult } from "./src/core/tool.js";
+import { confirmarComoUsuario } from "./src/core/confirmaciones.js";
 import { tools } from "./src/tools/index.js";
-import { sap } from "./src/domain/sap.js";
-import type { Evaluacion } from "./src/domain/controles.js";
 
-process.env.FECHA_REFERENCIA ??= "2026-05-30";
-const JSON_OUT = process.argv.includes("--json");
-const log = (...a: unknown[]) => { if (!JSON_OUT) console.log(...a); };
-const call = async <T = any>(name: string, input: unknown = {}): Promise<T> => {
-  const r = await executeTool(tools, name, input);
-  if (!r.ok) throw new Error(r.error);
-  return r.data as T;
-};
+const directory = process.cwd();
+const outDir = join(directory, process.env.OUT_DIR ?? "out");
+rmSync(outDir, { recursive: true, force: true }); // determinismo: out/ se limpia al inicio
 
-sap.reset();
-const resultados: any[] = [];
-const solicitudes = await call<any[]>("listar_solicitudes");
-log(`\n📥 ${solicitudes.length} solicitudes en el buzón\n`);
+const ctx = { directory, sessionId: "demo" };
+const call = (name: string, args: Record<string, unknown>) => executeTool(tools, `oc_${name}`, args, ctx);
+const dato = <T>(r: ToolResult) => (r.ok ? (r.data as T) : null);
 
-for (const s of solicitudes) {
-  const ev = await call<Evaluacion>("validar_solicitud", { id: s.id });
-  const fallas = ev.controles.filter((c) => c.estado === "FALLA");
-  log(`── ${s.id} · ${s.asunto}`);
-  log(`   Dictamen: ${ev.dictamen}${ev.retroactiva ? "  ⚠ RETROACTIVA" : ""}   Total: $${ev.montos.totalCalculado.toLocaleString("es-CO")}`);
-  fallas.forEach((f) => log(`   ✗ ${f.id} [${f.severidad}] ${f.control} — ${f.detalle}`));
+interface Hallazgo { codigo: string; detalle: string }
+interface Validacion { apta: boolean; bloqueos: Hallazgo[]; confirmaciones: Hallazgo[]; retroactiva: boolean; derivados: Record<string, { valor?: string }> }
+interface Creada { numero_oc: string; fecha: string; idempotente: boolean; evidencia?: { ruta: string; sha256: string } }
 
-  let oc: any = null;
-  // Decisión humana simulada (en el chat la toma una persona con el botón Aprobar/Rechazar)
-  if (ev.dictamen === "APTA_PARA_OC") oc = await call("crear_orden_compra", { id: s.id });
-  else if (ev.dictamen === "REQUIERE_REVISION" && ev.retroactiva)
-    oc = await call("crear_orden_compra", { id: s.id, justificacion_excepcion: "Legalización de compra retroactiva autorizada por Gerencia; se reporta como desvío." });
+const lista = (h: Hallazgo[]) => (h.length ? h.map((x) => `\n      · ${x.codigo}: ${x.detalle}`).join("") : " —");
+const resumen: { caso: string; apta: boolean; retroactiva: boolean; resultado: string }[] = [];
 
-  // Intento de crear OC bloqueada: debe fallar (prueba de robustez)
-  if (ev.dictamen === "BLOQUEADA") {
-    const r = await executeTool(tools, "crear_orden_compra", { id: s.id });
-    log(`   ↳ Intento de OC bloqueado por el sistema: ${r.ok ? "NO (¡error!)" : "sí"}`);
+async function procesar(caso: string, opciones: { confirmar?: boolean } = {}) {
+  console.log(`\n━━ ${caso} ${"━".repeat(60 - caso.length)}`);
+  const paquete = await call("leer_paquete", { caso });
+  if (!paquete.ok) { console.log(`  ✗ ${paquete.error}`); resumen.push({ caso, apta: false, retroactiva: false, resultado: `error: ${paquete.error}` }); return; }
+
+  const v = dato<Validacion>(await call("validar", { caso }));
+  if (!v) return;
+  console.log(`  apta: ${v.apta} · retroactiva: ${v.retroactiva}`);
+  console.log(`  bloqueos:${lista(v.bloqueos)}`);
+  console.log(`  confirmaciones:${lista(v.confirmaciones)}`);
+  const der = Object.entries(v.derivados).filter(([, d]) => d && "valor" in d).map(([k, d]) => `${k}=${d.valor}`);
+  if (der.length) console.log(`  derivados: ${der.join(", ")}`);
+
+  if (!v.apta) {
+    const r = await call("crear", { caso });
+    const motivo = r.ok ? "?" : r.error;
+    console.log(`  → NO se crea la OC: ${motivo}`);
+    resumen.push({ caso, apta: false, retroactiva: v.retroactiva, resultado: `bloqueada (${v.bloqueos.map((b) => b.codigo).join(", ")})` });
+    return;
   }
-  if (oc) log(`   ✓ OC ${oc.numero_oc} creada${oc.duplicada ? " (duplicada)" : ""}`);
-  const borrador = await call("redactar_respuesta", { id: s.id });
-  resultados.push({ id: s.id, dictamen: ev.dictamen, retroactiva: ev.retroactiva, total: ev.montos.totalCalculado, fallas: fallas.map((f) => f.id), oc: oc?.numero_oc ?? null, respuestaA: borrador.para });
-  log("");
+
+  const payload = await call("construir_payload", { caso });
+  const ev = dato<{ ruta: string; sha256: string }>(await call("generar_evidencia", { caso }));
+  if (ev) console.log(`  evidencia: ${ev.ruta} (sha256 ${ev.sha256.slice(0, 12)}…)`);
+  const orden = dato<{ orden: unknown; trazabilidad: string }>(payload);
+
+  let r = await call("crear", { caso, payload: orden?.orden });
+  if (!r.ok && r.requiere_confirmacion) {
+    console.log(`  ✋ requiere confirmación: ${r.error}`);
+    if (!opciones.confirmar) { resumen.push({ caso, apta: true, retroactiva: v.retroactiva, resultado: "pendiente de confirmación" }); return; }
+    // Barrera: confirmado=true sin que el usuario haya confirmado → se rechaza.
+    const intento = await call("crear", { caso, payload: orden?.orden, confirmado: true });
+    console.log(`  · oc_crear(confirmado=true) sin confirmación del usuario → ${intento.ok ? "¡creada!" : "rechazada ✓"}`);
+    console.log(`  👤 usuario: "Confirmo, crea la OC de ${caso}"`);
+    confirmarComoUsuario(ctx.sessionId, caso);
+    r = await call("crear", { caso, payload: orden?.orden, confirmado: true });
+  }
+  const c = dato<Creada>(r);
+  if (c) {
+    console.log(`  ✓ OC ${c.numero_oc} ${c.idempotente ? "(IDEMPOTENTE: ya existía, no se duplica)" : "creada"} · trazabilidad: ${orden?.trazabilidad ?? "—"}`);
+    resumen.push({ caso, apta: true, retroactiva: v.retroactiva, resultado: `OC ${c.numero_oc}${c.idempotente ? " (idempotente)" : ""}` });
+  } else console.log(`  ✗ ${r.ok ? "" : r.error}`);
 }
 
-// Idempotencia: repetir la creación no debe duplicar
-const primera = resultados.find((r) => r.oc);
-if (primera) {
-  const rep = await call("crear_orden_compra", { id: primera.id });
-  log(`🔁 Reintento sobre ${primera.id}: duplicada=${rep.duplicada} (misma OC ${rep.numero_oc})`);
-}
-// Entrada inválida: zod la rechaza
-const inval = await executeTool(tools, "validar_solicitud", { id: 123 });
-log(`🛡  Entrada inválida rechazada por zod: ${!inval.ok}`);
+await procesar("sol-001");
+await procesar("sol-001"); // idempotencia: debe devolver el mismo número
+await procesar("sol-002");
+await procesar("sol-003");
+await procesar("sol-004", { confirmar: true });
+await procesar("sol-005", { confirmar: true });
+await procesar("sol-006", { confirmar: true });
 
-const rep = await call("reporte_desvios");
-log(`📄 Reporte: ${rep.archivo}\n`);
-if (!JSON_OUT) console.table(resultados.map(({ respuestaA, ...r }) => ({ ...r, fallas: r.fallas.join(",") })));
-else console.log(JSON.stringify(resultados, null, 2));
+// HU-6: un caso inexistente no rompe el flujo.
+await procesar("sol-999");
+
+console.log("\n━━ Resumen ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━");
+console.table(resumen);
+console.log("\nout/control.csv:\n" + readFileSync(join(outDir, "control.csv"), "utf8"));

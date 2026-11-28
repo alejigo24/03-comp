@@ -8,11 +8,11 @@ import { tools, APP } from "./tools/index.js";
 import { OUT_DIR } from "./data/paths.js";
 import { guardConfig, isAuthorized, login, rateLimitLogin, rateLimitMessages, rateLimitSessions, requireAccess } from "./core/guard.js";
 
-const agent = new Agent({ promptPath: "agent/prompt.md", tools });
+const agent = new Agent({ promptPath: "agent/prompt.md", knowledgePaths: ["src/knowledge/ordenes-compra.md"], tools });
 const app = new Hono();
 
 const STARTED_AT = new Date().toISOString();
-app.get("/api/health", (c) => c.json({ ok: true, startedAt: STARTED_AT, uptimeSec: Math.round(process.uptime()), ...agent.info() }));
+app.get("/api/health", (c) => { const i = agent.info(); return c.json({ ok: true, provider: i.provider, model: i.model, startedAt: STARTED_AT, uptimeSec: Math.round(process.uptime()) }); });
 app.get("/api/meta", (c) => {
   const g = guardConfig();
   return c.json({
@@ -32,7 +32,7 @@ app.post("/api/access", rateLimitLogin, async (c) => {
 // Todo lo que consume el modelo o genera archivos exige acceso y tiene límite de uso.
 app.use("/api/session", requireAccess);
 app.use("/api/chat", requireAccess, rateLimitMessages);
-app.use("/api/confirm", requireAccess, rateLimitMessages);
+app.use("/api/sessions/*", requireAccess);
 app.use("/out/*", requireAccess);
 
 const SessionBody = z.object({ provider: z.enum(["anthropic", "gemini"]).optional() }).catch({});
@@ -43,16 +43,18 @@ app.post("/api/chat", async (c) => {
   const body = ChatBody.safeParse(await c.req.json().catch(() => null));
   if (!body.success) return c.json({ error: "Body inválido" }, 400);
   const events = await agent.chat(body.data.sessionId, body.data.message);
-  return c.json({ events, pending: agent.hasPending(body.data.sessionId) });
+  // Forma de referencia del PRD (6.4) + los eventos completos para pintar el ciclo en el front.
+  const reply = events.flatMap((e) => (e.type === "text" ? [e.text] : [])).join("\n\n");
+  const toolCalls = events.flatMap((e) => (e.type === "tool_call" ? [{ name: e.name, args: e.input }] : []));
+  const needsConfirmation = events.some((e) => e.type === "confirmation_required");
+  return c.json({ reply, toolCalls, needsConfirmation, events });
 });
 
-const ConfirmBody = z.object({ sessionId: z.string().min(1), approved: z.boolean(), comment: z.string().max(2000).optional() });
-app.post("/api/confirm", async (c) => {
-  const body = ConfirmBody.safeParse(await c.req.json().catch(() => null));
-  if (!body.success) return c.json({ error: "Body inválido" }, 400);
-  const events = await agent.confirm(body.data.sessionId, body.data.approved, body.data.comment);
-  return c.json({ events, pending: agent.hasPending(body.data.sessionId) });
+app.get("/api/sessions/:id", (c) => {
+  const h = agent.historial(c.req.param("id"));
+  return h ? c.json(h) : c.json({ error: "Sesión no encontrada" }, 404);
 });
+
 
 // Archivos generados por las herramientas (formularios, reportes, paquetes).
 app.use("/out/*", serveStatic({ root: OUT_DIR, rewriteRequestPath: (p) => p.replace(/^\/out/, "") }));

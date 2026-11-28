@@ -1,120 +1,122 @@
-import { digits, norm, parseDate } from "../data/io.js";
-import type { CasoCompra } from "./documentos.js";
-import { findCentro, findIva, findPago, findProveedor } from "./maestros.js";
-
 /**
- * MATRIZ DE CONTROLES. Cada control es determinista y auditable.
- * Severidad:
- *  - BLOQUEANTE: impide crear la OC (rechazo o devolución al solicitante).
- *  - REVISION:   la OC solo puede crearse con justificación + confirmación humana (excepción documentada).
- *  - INFO:       advertencia que queda en el registro de auditoría.
+ * HU-2 · Reglas de control RC1–RC10 (PRD 7.3). Deterministas: el modelo no decide si una OC es apta.
+ *  - bloqueo        → impide crear la OC.
+ *  - confirmación   → solo se crea con confirmación explícita del usuario en el chat.
+ *  - derivado       → valor completado desde maestros que el agente debe informar.
  */
-export type Severidad = "BLOQUEANTE" | "REVISION" | "INFO";
-export type Estado = "OK" | "FALLA" | "N/A";
-export interface ResultadoControl { id: string; control: string; severidad: Severidad; estado: Estado; detalle: string }
-export type Dictamen = "APTA_PARA_OC" | "REQUIERE_REVISION" | "BLOQUEADA";
+import { readFileSync } from "node:fs";
+import { join } from "node:path";
+import { z } from "zod";
+import { dirMaestros, soloDigitosNit, type Paquete } from "./paquete.js";
 
-export const DOMINIO_CORPORATIVO = (process.env.DOMINIO_CORPORATIVO ?? "periferiaitgroup.com").toLowerCase();
-export const TOLERANCIA = Number(process.env.TOLERANCIA_MONTOS ?? 0.01); // 1%
+const ProveedorSchema = z.object({ codigo_sap: z.string(), nit: z.string(), nombre: z.string(), condiciones_pago_default: z.string(), indicador_iva_default: z.string(), activo: z.boolean() });
+const CentroSchema = z.object({ centro_costo: z.string(), nombre: z.string().optional(), subareas: z.array(z.string()), aprobadores: z.array(z.object({ email: z.string(), nombre: z.string().optional(), tope: z.number() })) });
+const IvaSchema = z.object({ codigo: z.string(), descripcion: z.string(), tasa: z.number() });
+const PagoSchema = z.object({ codigo: z.string(), descripcion: z.string(), dias: z.number() });
 
-const money = (n?: number) => (n == null ? "—" : `$${Math.round(n).toLocaleString("es-CO")}`);
-const near = (a?: number, b?: number, tol = TOLERANCIA) => a != null && b != null && Math.abs(a - b) <= Math.max(1, Math.abs(b) * tol);
+export type Proveedor = z.infer<typeof ProveedorSchema>;
+export interface Maestros { proveedores: Proveedor[]; centros: z.infer<typeof CentroSchema>[]; iva: z.infer<typeof IvaSchema>[]; pagos: z.infer<typeof PagoSchema>[] }
 
-export interface Evaluacion {
-  id: string; dictamen: Dictamen; resumen: string;
-  montos: { subtotalSolicitud: number; tasaIva: number; ivaCalculado: number; totalCalculado: number; totalCotizacion?: number; montoAprobado?: number };
-  controles: ResultadoControl[];
-  retroactiva: boolean;
-  aprobadorRequerido?: string;
+export function cargarMaestros(directory: string): Maestros {
+  const leer = <T>(f: string, s: z.ZodType<T>) => z.array(s).parse(JSON.parse(readFileSync(join(dirMaestros(directory), f), "utf8")));
+  return {
+    proveedores: leer("proveedores.json", ProveedorSchema),
+    centros: leer("centros-costo.json", CentroSchema),
+    iva: leer("indicadores-iva.json", IvaSchema),
+    pagos: leer("condiciones-pago.json", PagoSchema),
+  };
 }
 
-export function evaluar(caso: CasoCompra): Evaluacion {
-  const r: ResultadoControl[] = [];
-  const add = (id: string, control: string, severidad: Severidad, ok: boolean | null, detalle: string) =>
-    r.push({ id, control, severidad, estado: ok === null ? "N/A" : ok ? "OK" : "FALLA", detalle });
-  const { solicitud: s, cotizacion: q, aprobacion: a, factura: f, correo } = caso;
+export interface Hallazgo { codigo: string; detalle: string; accion?: string; valores?: Record<string, number | string> }
+export interface Derivados {
+  proveedor?: { codigo_sap: string; nit: string; nombre: string; fuente: "maestro.proveedores" };
+  aprobador?: { email: string; tope: number; fuente: "maestro.centros-costo" };
+  indicador_iva?: { valor: string; fuente: "solicitud" | "derivado (maestro.proveedores)" };
+  condiciones_pago?: { valor: string; fuente: "solicitud" | "derivado (maestro.proveedores)" };
+}
+export interface Validacion { apta: boolean; bloqueos: Hallazgo[]; confirmaciones: Hallazgo[]; derivados: Derivados; retroactiva: boolean; informativos: Hallazgo[] }
 
-  // --- Proveedor
-  const prov = findProveedor(s.proveedorNit ?? s.proveedorNombre);
-  add("C01", "Proveedor existe en el maestro", "BLOQUEANTE", !!prov, prov ? `${prov.razonSocial} (${prov.nit})` : `NIT ${s.proveedorNit ?? "?"} no encontrado en proveedores`);
-  add("C02", "Proveedor activo / no bloqueado", "BLOQUEANTE", prov ? prov.activo : null, prov ? `Estado: ${prov.estado}${prov.motivoEstado ? ` — ${prov.motivoEstado}` : ""}` : "Sin proveedor");
-  const nitCot = digits(q?.nit);
-  add("C03", "NIT de la cotización coincide con el proveedor", "BLOQUEANTE",
-    q && nitCot && prov ? digits(prov.nit).startsWith(nitCot.slice(0, 9)) : q ? false : null,
-    q ? `Cotización: ${q.nit ?? "no detectado"} · Maestro: ${prov?.nit ?? "—"}` : "Sin cotización adjunta");
+/** Nombre normalizado: sin tildes, minúsculas, sin puntuación ni sufijos societarios. */
+export const nombreNormalizado = (s: string) =>
+  s.normalize("NFD").replace(/[̀-ͯ]/g, "").toLowerCase().replace(/\b(s\.?a\.?s|s\.?a|ltda|limitada)\b\.?/g, "").replace(/[^a-z0-9]+/g, " ").trim();
 
-  // --- Centro de costo
-  const cc = findCentro(s.centroCosto);
-  add("C04", "Centro de costo válido", "BLOQUEANTE", !!cc, cc ? `${cc.codigo} ${cc.nombre}` : `Centro ${s.centroCosto ?? "?"} no existe`);
-  const subOk = cc ? !s.subarea || cc.subareas.some((x) => norm(x) === norm(s.subarea)) : null;
-  add("C05", "Subárea pertenece al centro de costo", "BLOQUEANTE", subOk,
-    cc ? `Subárea "${s.subarea ?? "—"}"; válidas: ${cc.subareas.join(", ")}` : "Sin centro de costo");
+const fecha = (s: string) => s.slice(0, 10);
+const cop = (n: number) => `$${Math.round(n).toLocaleString("es-CO")}`;
 
-  // --- IVA y montos
-  const iva = findIva(s.indicadorIva ?? prov?.defaults.indicadorIva);
-  add("C06", "Indicador de IVA válido", "BLOQUEANTE", !!iva, iva ? `${iva.codigo} = ${(iva.tasa * 100).toFixed(0)}%` : `Indicador ${s.indicadorIva ?? "?"} no existe`);
-  const tasa = iva?.tasa ?? 0;
-  const ivaCalc = Math.round(s.subtotal * tasa);
-  const totalCalc = s.subtotal + ivaCalc;
-  if (q) {
-    const tasaCot = q.tasaIva ?? (q.subtotal && q.iva != null ? q.iva / q.subtotal : undefined);
-    add("C07", "Tasa de IVA de la cotización = indicador de la solicitud", "REVISION", tasaCot == null ? null : Math.abs(tasaCot - tasa) < 0.005,
-      `Cotización ${tasaCot == null ? "?" : (tasaCot * 100).toFixed(0) + "%"} vs solicitud ${(tasa * 100).toFixed(0)}%`);
-    const difItems = s.items.filter((si) => {
-      const qi = q.items.find((x) => norm(x.descripcion) === norm(si.descripcion)) ?? q.items[s.items.indexOf(si)];
-      return !qi || qi.cantidad !== si.cantidad || !near(qi.valorUnitario, si.valorUnitario, 0.001);
-    });
-    add("C08", "Ítems (cantidad y precio) cuadran con la cotización", "REVISION", difItems.length === 0,
-      difItems.length ? `Diferencias en: ${difItems.map((d) => d.descripcion).join("; ")}` : `${s.items.length} ítem(s) coinciden`);
-    add("C09", "Total de la solicitud = total de la cotización (±1%)", "REVISION", near(totalCalc, q.total),
-      `Solicitud ${money(totalCalc)} vs cotización ${money(q.total)}`);
-    const fs_ = parseDate(s.fecha); const venc = parseDate(q.vencimiento);
-    add("C10", "Cotización vigente a la fecha de la solicitud", "REVISION", fs_ && venc ? fs_ <= venc : null,
-      `Vence ${q.vencimiento ?? "?"} · solicitud ${s.fecha ?? "?"}`);
-  } else {
-    add("C07", "Cotización adjunta", "BLOQUEANTE", false, "No se encontró cotización");
+export function validar(p: Paquete, m: Maestros): Validacion {
+  const s = p.solicitud;
+  const bloqueos: Hallazgo[] = [];
+  const confirmaciones: Hallazgo[] = [];
+  const informativos: Hallazgo[] = [];
+  const derivados: Derivados = {};
+
+  // RC1 · proveedor existe (por NIT; sin NIT, por nombre normalizado) y está activo
+  const nit = soloDigitosNit(s.proveedor_nit);
+  const prov = nit ? m.proveedores.find((x) => soloDigitosNit(x.nit) === nit) : m.proveedores.find((x) => nombreNormalizado(x.nombre) === nombreNormalizado(s.proveedor_nombre));
+  if (!prov) bloqueos.push({ codigo: "RC1", detalle: `El proveedor "${s.proveedor_nombre}"${nit ? ` (NIT ${nit})` : ""} no existe en el maestro de proveedores.`, accion: "Solicitar a Compras la creación del proveedor en SAP (RUT, certificación bancaria) antes de emitir la OC." });
+  else if (!prov.activo) bloqueos.push({ codigo: "RC1", detalle: `El proveedor ${prov.nombre} (${prov.codigo_sap}) está INACTIVO en el maestro.`, accion: "Pedir a Compras reactivar el proveedor o elegir otro proveedor activo." });
+  else {
+    derivados.proveedor = { codigo_sap: prov.codigo_sap, nit: prov.nit, nombre: prov.nombre, fuente: "maestro.proveedores" };
+    if (!nit) informativos.push({ codigo: "RC1", detalle: `La solicitud no trae NIT; el proveedor se identificó por nombre normalizado → ${prov.nombre} (NIT ${prov.nit}).` });
   }
 
-  // --- Aprobación
-  const aprobado = !!a && /aprob|approved|si|ok/i.test(norm(a.decision ?? "aprobado"));
-  add("C11", "Existe aprobación explícita", "BLOQUEANTE", aprobado, a ? `Decisión: ${a.decision ?? "?"} por ${a.aprobadorNombre ?? a.aprobadorEmail ?? "?"}` : "Sin evidencia de aprobación");
-  const email = norm(a?.aprobadorEmail), nombre = norm(a?.aprobadorNombre);
-  const esLider = !!cc && (email ? norm(cc.lider.email) === email : norm(cc.lider.nombre) === nombre);
-  const esEscal = !!cc?.escalamiento && (email ? norm(cc.escalamiento.email) === email : norm(cc.escalamiento.nombre) === nombre);
-  const topeAprobador = esLider ? cc!.tope : esEscal ? cc!.escalamiento!.tope ?? Infinity : 0;
-  add("C12", "Aprobador autorizado para el centro de costo", "BLOQUEANTE", cc && a ? esLider || esEscal : null,
-    cc ? `Aprobó: ${a?.aprobadorNombre ?? "?"} · Líder: ${cc.lider.nombre}${cc.escalamiento ? ` · Escalamiento: ${cc.escalamiento.nombre}` : ""}` : "Sin centro de costo");
-  const dentroTope = totalCalc <= topeAprobador;
-  const aprobadorRequerido = cc ? (totalCalc <= cc.tope ? cc.lider.nombre : cc.escalamiento?.nombre ?? "Nivel superior") : undefined;
-  add("C13", "Monto dentro del tope de aprobación del aprobador", "BLOQUEANTE", cc && a && (esLider || esEscal) ? dentroTope : null,
-    cc ? `Total ${money(totalCalc)} · tope ${Number.isFinite(topeAprobador) ? money(topeAprobador) : "sin tope"}${!dentroTope ? ` → requiere aprobación de ${aprobadorRequerido}` : ""}` : "—");
-  add("C14", "Monto aprobado cubre el total", "REVISION", a?.montoAprobado != null ? a.montoAprobado >= totalCalc * (1 - TOLERANCIA) : null,
-    `Aprobado ${money(a?.montoAprobado)} vs total ${money(totalCalc)}`);
+  // RC4 · subárea pertenece al centro de costo (y el centro existe)
+  const centro = m.centros.find((c) => c.centro_costo === s.centro_costo);
+  if (!centro) bloqueos.push({ codigo: "RC4", detalle: `El centro de costo ${s.centro_costo} no existe en el maestro.`, accion: "Pedir al solicitante el centro de costo correcto." });
+  else if (!centro.subareas.includes(s.subarea)) bloqueos.push({ codigo: "RC4", detalle: `La subárea "${s.subarea}" no pertenece a ${s.centro_costo} (válidas: ${centro.subareas.join(", ")}).`, accion: "Pedir al solicitante corregir centro de costo o subárea." });
 
-  // --- Condición de pago
-  const pago = findPago(s.condicionPago);
-  add("C15", "Condición de pago válida", "BLOQUEANTE", !!pago, pago ? `${pago.codigo} ${pago.descripcion ?? ""}` : `Condición ${s.condicionPago ?? "?"} no existe`);
-  const def = prov?.defaults.condicionPago;
-  add("C16", "Condición de pago = default del proveedor", "INFO", pago && def ? norm(pago.codigo) === norm(def) : null,
-    `Solicitud ${pago?.codigo ?? "?"} · default proveedor ${def ?? "?"}`);
+  // RC2 · aprobación existe, dice "Aprobado" y viene de un aprobador del centro
+  const ap = p.aprobacion;
+  const aprobadorCentro = centro?.aprobadores.find((a) => ap && a.email.toLowerCase() === ap.de.toLowerCase());
+  if (!ap) bloqueos.push({ codigo: "RC2", detalle: "No hay correo de aprobación del líder.", accion: "Solicitar al líder del centro de costo la aprobación por correo." });
+  else if (!ap.aprobado) bloqueos.push({ codigo: "RC2", detalle: `El correo de ${ap.de} no contiene la palabra "Aprobado".`, accion: "Pedir al líder una aprobación explícita." });
+  else if (!aprobadorCentro) {
+    const otro = m.centros.find((c) => c.aprobadores.some((a) => a.email.toLowerCase() === ap.de.toLowerCase()));
+    bloqueos.push({ codigo: "RC2", detalle: `${ap.de} no es aprobador del centro ${s.centro_costo}${otro ? ` (es aprobador de ${otro.centro_costo})` : ""}.`, accion: `Solicitar la aprobación a un aprobador de ${s.centro_costo}: ${centro?.aprobadores.map((a) => `${a.email} (tope ${cop(a.tope)})`).join(", ") ?? "—"}.` });
+    // RC3 sobre el centro: aunque llegue la aprobación correcta, ¿algún aprobador del centro tiene tope suficiente?
+    const topeMax = Math.max(0, ...(centro?.aprobadores.map((a) => a.tope) ?? []));
+    if (centro && s.valor_total > topeMax) bloqueos.push({ codigo: "RC3", detalle: `El valor ${cop(s.valor_total)} supera el tope máximo de los aprobadores de ${s.centro_costo} (${cop(topeMax)}).`, accion: "Escalar a un nivel de aprobación superior o dividir la compra según la política.", valores: { valor_total: s.valor_total, tope_maximo_centro: topeMax } });
+  } else {
+    derivados.aprobador = { email: aprobadorCentro.email, tope: aprobadorCentro.tope, fuente: "maestro.centros-costo" };
+    // RC3 · monto dentro del tope del aprobador para ese centro
+    if (s.valor_total > aprobadorCentro.tope) bloqueos.push({ codigo: "RC3", detalle: `El valor ${cop(s.valor_total)} supera el tope de ${aprobadorCentro.email} en ${s.centro_costo} (${cop(aprobadorCentro.tope)}).`, accion: "Escalar la aprobación a un aprobador con tope suficiente.", valores: { valor_total: s.valor_total, tope: aprobadorCentro.tope } });
+  }
 
-  // --- Origen del correo
-  const dom = (correo?.de ?? "").toLowerCase().split("@")[1];
-  add("C17", "Correo recibido desde dominio corporativo", "REVISION", correo?.de ? dom === DOMINIO_CORPORATIVO : null, `Remitente ${correo?.de ?? "?"}`);
+  // RC10 · cantidad × valor_unitario = valor_total (± 1)
+  const calculado = s.cantidad * s.valor_unitario;
+  if (Math.abs(calculado - s.valor_total) > 1) bloqueos.push({ codigo: "RC10", detalle: `cantidad × valor_unitario = ${cop(calculado)} no coincide con valor_total ${cop(s.valor_total)}.`, accion: "Pedir al solicitante corregir el Excel de solicitud.", valores: { calculado, valor_total: s.valor_total } });
 
-  // --- Secuencia temporal (detección de compras retroactivas)
-  const fSol = parseDate(s.fecha), fApr = parseDate(a?.fecha), fFac = parseDate(f?.fecha);
-  const retro = !!f && !!fFac && (!!(fApr && fFac < fApr) || !!(fSol && fFac < fSol));
-  add("C18", "Sin factura previa a la OC (no retroactiva)", "REVISION", f ? !retro : true,
-    f ? `Factura ${f.numero ?? ""} del ${f.fecha ?? "?"} es ${retro ? "ANTERIOR" : "posterior"} a la solicitud/aprobación → ${retro ? "compra retroactiva (desvío de proceso)" : "ok"}` : "Sin factura adjunta");
+  // RC5 · cotización vs solicitud (tolerancia 2 %)
+  if (!p.cotizacion) confirmaciones.push({ codigo: "RC5", detalle: "No hay cotización del proveedor en el paquete." });
+  else {
+    const desv = Math.abs(p.cotizacion.total - s.valor_total) / s.valor_total;
+    if (desv > 0.02) confirmaciones.push({ codigo: "RC5", detalle: `La cotización (${cop(p.cotizacion.total)}) difiere ${(desv * 100).toFixed(1)} % de la solicitud (${cop(s.valor_total)}); tolerancia 2 %.`, valores: { solicitud: s.valor_total, cotizacion: p.cotizacion.total, desviacion_pct: +(desv * 100).toFixed(2) } });
+  }
 
-  const fallas = r.filter((x) => x.estado === "FALLA");
-  const dictamen: Dictamen = fallas.some((x) => x.severidad === "BLOQUEANTE") ? "BLOQUEADA" : fallas.some((x) => x.severidad === "REVISION") ? "REQUIERE_REVISION" : "APTA_PARA_OC";
-  const resumen = fallas.length
-    ? fallas.map((x) => `${x.id} [${x.severidad}] ${x.control}: ${x.detalle}`).join(" | ")
-    : "Todos los controles en OK.";
-  return {
-    id: caso.id, dictamen, resumen, controles: r, retroactiva: retro, aprobadorRequerido,
-    montos: { subtotalSolicitud: s.subtotal, tasaIva: tasa, ivaCalculado: ivaCalc, totalCalculado: totalCalc, totalCotizacion: q?.total, montoAprobado: a?.montoAprobado },
-  };
+  // RC6 · indicador de IVA ausente → derivado del proveedor + confirmación
+  if (s.indicador_iva) {
+    derivados.indicador_iva = { valor: s.indicador_iva, fuente: "solicitud" };
+    if (!m.iva.some((i) => i.codigo === s.indicador_iva)) confirmaciones.push({ codigo: "RC6", detalle: `El indicador de IVA ${s.indicador_iva} no existe en el maestro de indicadores.` });
+  } else if (prov) {
+    const iva = m.iva.find((i) => i.codigo === prov.indicador_iva_default);
+    derivados.indicador_iva = { valor: prov.indicador_iva_default, fuente: "derivado (maestro.proveedores)" };
+    confirmaciones.push({ codigo: "RC6", detalle: `La solicitud no informa indicador de IVA; se propone ${prov.indicador_iva_default}${iva ? ` (${iva.descripcion})` : ""}, el default del proveedor.` });
+  }
+
+  // RC7 · condiciones de pago ausentes → derivadas del proveedor (solo se informa)
+  if (s.condiciones_pago) derivados.condiciones_pago = { valor: s.condiciones_pago, fuente: "solicitud" };
+  else if (prov) {
+    const cp = m.pagos.find((x) => x.codigo === prov.condiciones_pago_default);
+    derivados.condiciones_pago = { valor: prov.condiciones_pago_default, fuente: "derivado (maestro.proveedores)" };
+    informativos.push({ codigo: "RC7", detalle: `Condiciones de pago no informadas; se usan las del proveedor: ${prov.condiciones_pago_default}${cp ? ` (${cp.descripcion})` : ""}.` });
+  }
+
+  // RC8 · factura anterior a la solicitud → OC retroactiva (confirmación + registro en control)
+  const retroactiva = !!p.factura?.fecha && fecha(p.factura.fecha) < fecha(s.fecha_solicitud);
+  if (retroactiva && p.factura) confirmaciones.push({ codigo: "RC8", detalle: `OC RETROACTIVA: la factura ${p.factura.numero} (${fecha(p.factura.fecha)}) es anterior a la solicitud (${fecha(s.fecha_solicitud)}). Se registrará retroactiva = true en el log de control.` });
+
+  // RC9 · aprobación con fecha ≥ fecha de solicitud
+  if (ap && fecha(ap.fecha) < fecha(s.fecha_solicitud)) confirmaciones.push({ codigo: "RC9", detalle: `La aprobación (${fecha(ap.fecha)}) es anterior a la solicitud (${fecha(s.fecha_solicitud)}).` });
+
+  return { apta: bloqueos.length === 0, bloqueos, confirmaciones, derivados, retroactiva, informativos };
 }

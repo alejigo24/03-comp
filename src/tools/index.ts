@@ -1,16 +1,17 @@
-import type { AnyTool } from "../core/tool.js";
-import { ocTools } from "./oc.js";
+import { registrar } from "../core/tool.js";
+import * as oc from "./oc.js";
 
-export const tools = ocTools as unknown as AnyTool[];
+/** Cada export de src/tools/oc.ts queda registrado como oc_<export>. */
+export const tools = registrar("oc", oc);
 
 export const APP = {
-  title: "Agente de Órdenes de Compra",
-  subtitle: "Reto 3 · Periferia IT Group — lectura, controles y creación de OC en SAP (simulado)",
+  title: process.env.APP_TITLE ?? "Agente de Órdenes de Compra",
+  subtitle: process.env.APP_SUBTITLE ?? "Lectura del paquete, controles RC1–RC10 y creación de OC en SAP (simulado)",
   suggestions: [
-    "¿Qué solicitudes hay pendientes?",
-    "Valida la sol-001 y crea la OC si cumple",
-    "Procesa todas las solicitudes y dame un resumen",
-    "¿Por qué la sol-005 es un desvío del proceso?",
-    "Genera el reporte de desvíos",
+    "¿Qué solicitudes hay?",
+    "Procesa la solicitud sol-001",
+    'Procesa la solicitud "sol-004". Muéstrame la OC como quedaría en SAP, qué validaciones pasó y cuáles no, y no la crees hasta que yo lo confirme.',
+    "¿Por qué no se puede crear la sol-003?",
+    "Procesa la sol-005 y explícame por qué es retroactiva",
   ],
 };

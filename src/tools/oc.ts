@@ -1,155 +1,128 @@
+/**
+ * Herramientas del agente de Órdenes de Compra (PRD 6.2). Cada export → `oc_<export>`.
+ * Son la ÚNICA fuente de valores que el agente puede afirmar. Importables desde demo.ts sin servidor.
+ */
+import { readdirSync } from "node:fs";
 import { z } from "zod";
-import { appendFileSync, writeFileSync } from "node:fs";
-import { defineTool } from "../core/tool.js";
-import { out } from "../data/paths.js";
-import { cargarCaso, listarCasos } from "../domain/documentos.js";
-import { evaluar, type Evaluacion } from "../domain/controles.js";
-import { findCentro, findIva, findPago, findProveedor, maestros } from "../domain/maestros.js";
-import { sap, type PoRequest } from "../domain/sap.js";
+import { errJson, okJson, tool } from "../core/tool.js";
+import { estaConfirmado, marcarPendiente } from "../core/confirmaciones.js";
+import { dirCasos, leerPaquete, resolverCaso } from "../domain/paquete.js";
+import { cargarMaestros, validar as aplicarReglas } from "../domain/controles.js";
+import { construirPayload as armarPayload, generarEvidencia as escribirEvidencia, registrarControl } from "../domain/orden.js";
+import { OrdenCompraSchema } from "../sap/adapter.js";
+import { MockSapAdapter } from "../sap/mock.js";
 
-const SolicitudId = z.string().min(1).describe("Id de la carpeta de la solicitud, p.ej. 'sol-001'");
-const money = (n?: number) => (n == null ? "—" : `$${Math.round(n).toLocaleString("es-CO")}`);
+const caso = z.string().describe('Carpeta del caso en fixtures/reto-03/solicitudes/ (p. ej. "sol-001")');
+const paqueteOpcional = z.unknown().optional().describe("Paquete devuelto por oc_leer_paquete (opcional: se relee de fixtures para no confiar en datos modificados)");
 
-function auditar(evento: string, data: Record<string, unknown>) {
-  appendFileSync(out("auditoria.jsonl"), JSON.stringify({ ts: new Date().toISOString(), evento, ...data }) + "\n");
+/** Lee + valida un caso desde fixtures (fuente de verdad, nunca los datos que mande el modelo). */
+function evaluar(directory: string, c: string) {
+  const p = leerPaquete(directory, c);
+  if (!p.ok) return p;
+  return { ok: true as const, paquete: p.data, validacion: aplicarReglas(p.data, cargarMaestros(directory)) };
 }
 
-export const listarSolicitudes = defineTool({
-  name: "listar_solicitudes",
-  description: "Lista las solicitudes de compra del buzón con remitente, asunto, archivos adjuntos y si ya tienen OC creada.",
-  schema: z.object({}),
-  run: async () => Promise.all(listarCasos().map(async (id) => {
-    const c = cargarCaso(id);
-    const oc = await sap.findByIdempotencyKey(id);
-    return { id, asunto: c.correo?.asunto, de: c.correo?.de, solicitante: c.solicitud.solicitante.nombre, archivos: c.archivos, oc: oc?.numero ?? null };
-  })),
+const codigos = (h: { codigo: string }[]) => h.map((x) => x.codigo);
+
+export const listar = tool({
+  description: "Lista los casos de solicitud disponibles en fixtures/reto-03/solicitudes/.",
+  args: {},
+  async execute(_args, ctx) {
+    try { return okJson({ casos: readdirSync(dirCasos(ctx.directory)).filter((d) => d.startsWith("sol-")).sort() }); }
+    catch (e) { return errJson(`No se pudo listar los casos: ${e instanceof Error ? e.message : String(e)}`); }
+  },
 });
 
-export const leerSolicitud = defineTool({
-  name: "leer_solicitud",
-  description: "Lee una solicitud completa: correo, solicitud estructurada, cotización y factura (texto + campos extraídos) y evidencia de aprobación. Úsala para entender el caso antes de validar.",
-  schema: z.object({ id: SolicitudId }),
-  run: ({ id }) => cargarCaso(id),
+export const leer_paquete = tool({
+  description: "Lee el correo, la solicitud, la cotización, la aprobación y la factura (si existe) de un caso y los devuelve normalizados.",
+  args: { caso },
+  async execute({ caso: c }, ctx) {
+    const p = leerPaquete(ctx.directory, c);
+    return p.ok ? okJson(p.data) : errJson(p.error);
+  },
 });
 
-export const consultarMaestro = defineTool({
-  name: "consultar_maestro",
-  description: "Consulta los maestros corporativos (proveedores, centros de costo, indicadores de IVA, condiciones de pago). 'filtro' busca por NIT, código o nombre.",
-  schema: z.object({
-    maestro: z.enum(["proveedores", "centros_costo", "indicadores_iva", "condiciones_pago"]),
-    filtro: z.string().optional(),
-  }),
-  run: ({ maestro, filtro }) => {
-    const m = maestros();
-    if (filtro) {
-      const hit = maestro === "proveedores" ? findProveedor(filtro) : maestro === "centros_costo" ? findCentro(filtro) : maestro === "indicadores_iva" ? findIva(filtro) : findPago(filtro);
-      return hit ?? { encontrado: false, filtro };
+export const validar = tool({
+  description: "Aplica las reglas de control RC1–RC10 a un caso y devuelve apta, bloqueos, confirmaciones, derivados y si es retroactiva.",
+  args: { caso, paquete: paqueteOpcional },
+  async execute({ caso: c }, ctx) {
+    const r = evaluar(ctx.directory, c);
+    return r.ok ? okJson(r.validacion) : errJson(r.error);
+  },
+});
+
+export const construir_payload = tool({
+  description: "Construye la orden de compra exactamente como quedaría en SAP (esquema 7.4) y guarda su trazabilidad en out/<caso>/trazabilidad.json.",
+  args: { caso, paquete: paqueteOpcional, derivados: z.unknown().optional().describe("Derivados devueltos por oc_validar (opcional: se recalculan)") },
+  async execute({ caso: c }, ctx) {
+    const r = evaluar(ctx.directory, c);
+    if (!r.ok) return errJson(r.error);
+    if (!r.validacion.apta) return errJson(`El caso tiene bloqueos (${codigos(r.validacion.bloqueos).join(", ")}): no se construye la OC.`, { bloqueos: r.validacion.bloqueos });
+    const id = resolverCaso(c);
+    const out = armarPayload(ctx.directory, id, r.paquete, r.validacion.derivados, r.validacion.confirmaciones, null);
+    return out.ok ? okJson({ ...out.data, confirmaciones_pendientes: r.validacion.confirmaciones }) : errJson(out.error);
+  },
+});
+
+export const generar_evidencia = tool({
+  description: "Genera la evidencia del correo de aprobación en out/<caso>/aprobacion.txt y aprobacion.pdf con su sha256.",
+  args: { caso },
+  async execute({ caso: c }, ctx) {
+    const p = leerPaquete(ctx.directory, c);
+    if (!p.ok) return errJson(p.error);
+    const ev = await escribirEvidencia(ctx.directory, resolverCaso(c), p.data);
+    return ev ? okJson(ev) : errJson("El paquete no tiene correo de aprobación: no hay evidencia que generar. Pídela al líder del centro de costo.");
+  },
+});
+
+export const crear = tool({
+  description: "Crea la OC en el SAP simulado si el caso es apto; si tiene confirmaciones exige confirmado=true después de que el usuario confirme en el chat.",
+  args: {
+    caso,
+    payload: z.unknown().optional().describe("Payload devuelto por oc_construir_payload; se verifica contra el recalculado y se rechaza si fue alterado"),
+    confirmado: z.boolean().optional().describe("true SOLO si el usuario confirmó explícitamente en su último mensaje"),
+  },
+  async execute({ caso: c, payload, confirmado }, ctx) {
+    const r = evaluar(ctx.directory, c);
+    if (!r.ok) return errJson(r.error);
+    const id = resolverCaso(c);
+    const { validacion: v, paquete: p } = r;
+    const sap = new MockSapAdapter(ctx.directory);
+    const fila = { solicitud_id: p.solicitud.solicitud_id, retroactiva: v.retroactiva, bloqueos: codigos(v.bloqueos), confirmaciones: codigos(v.confirmaciones) };
+
+    if (!v.apta) {
+      registrarControl(ctx.directory, { ...fila, resultado: "BLOQUEADA", numero_oc: "" });
+      return errJson(`No se crea la OC: bloqueos ${fila.bloqueos.join(", ")}.`, { bloqueos: v.bloqueos });
     }
-    return { proveedores: m.proveedores, centros_costo: m.centros, indicadores_iva: m.iva, condiciones_pago: m.pagos }[maestro];
+
+    const existente = await sap.buscarOrdenPorReferencia(p.solicitud.solicitud_id);
+    if (existente) {
+      registrarControl(ctx.directory, { ...fila, resultado: "IDEMPOTENTE", numero_oc: existente.numero_oc });
+      return okJson({ numero_oc: existente.numero_oc, fecha: sap.fechaDe(existente.numero_oc), idempotente: true, retroactiva: v.retroactiva });
+    }
+
+    if (v.confirmaciones.length && !(confirmado && estaConfirmado(ctx.sessionId, id))) {
+      marcarPendiente(ctx.sessionId, id);
+      registrarControl(ctx.directory, { ...fila, resultado: "PENDIENTE_CONFIRMACION", numero_oc: "" });
+      return errJson(
+        confirmado ? "El usuario todavía no ha confirmado en el chat. Termina el turno con una pregunta explícita y espera su respuesta." : "La OC requiere confirmación humana antes de crearse. Termina el turno preguntando al usuario si confirma.",
+        { requiere_confirmacion: true, caso: id, confirmaciones: v.confirmaciones },
+      );
+    }
+
+    const ev = await escribirEvidencia(ctx.directory, id, p);
+    const orden = armarPayload(ctx.directory, id, p, v.derivados, v.confirmaciones, v.confirmaciones.length ? "analista (confirmación en chat)" : null);
+    if (!orden.ok) return errJson(orden.error);
+
+    // El modelo no puede "arreglar" montos: si mandó un payload, debe coincidir con el recalculado.
+    const enviado = OrdenCompraSchema.safeParse(payload);
+    if (enviado.success) {
+      const clave = (o: typeof orden.data.orden) => JSON.stringify([o.proveedor.codigo_sap, o.moneda, o.condiciones_pago, o.posiciones.map((x) => [x.cantidad, x.precio_unitario, x.centro_costo, x.subarea, x.indicador_iva])]);
+      if (clave(enviado.data) !== clave(orden.data.orden)) return errJson("El payload recibido no coincide con el validado (proveedor, montos, centro, IVA o condiciones). No se crea la OC; vuelve a llamar oc_construir_payload.");
+    }
+
+    const { numero_oc, fecha } = await sap.crearOrden(orden.data.orden);
+    registrarControl(ctx.directory, { ...fila, resultado: "CREADA", numero_oc });
+    return okJson({ numero_oc, fecha, idempotente: false, retroactiva: v.retroactiva, evidencia: ev, trazabilidad: orden.data.trazabilidad });
   },
 });
-
-export const validarSolicitud = defineTool({
-  name: "validar_solicitud",
-  description: "Ejecuta la matriz de controles determinista sobre una solicitud y devuelve el dictamen (APTA_PARA_OC | REQUIERE_REVISION | BLOQUEADA), los montos calculados y el detalle de cada control. Siempre valida antes de proponer crear una OC.",
-  schema: z.object({ id: SolicitudId }),
-  run: ({ id }) => {
-    const ev = evaluar(cargarCaso(id));
-    auditar("validacion", { id, dictamen: ev.dictamen });
-    return ev;
-  },
-});
-
-export function construirPo(id: string, justificacion?: string): { ev: Evaluacion; req?: PoRequest; error?: string } {
-  const caso = cargarCaso(id);
-  const ev = evaluar(caso);
-  if (ev.dictamen === "BLOQUEADA") return { ev, error: `No se puede crear la OC: dictamen BLOQUEADA. ${ev.resumen}` };
-  if (ev.dictamen === "REQUIERE_REVISION" && !justificacion?.trim())
-    return { ev, error: "La solicitud REQUIERE_REVISION: para crear la OC como excepción debes registrar 'justificacion_excepcion' y obtener confirmación humana." };
-  const s = caso.solicitud;
-  const prov = findProveedor(s.proveedorNit ?? s.proveedorNombre)!;
-  const iva = findIva(s.indicadorIva ?? prov.defaults.indicadorIva)!;
-  const pago = findPago(s.condicionPago)!;
-  return {
-    ev,
-    req: {
-      idempotencyKey: id,
-      proveedorNit: prov.nit, sociedad: "1000", orgCompras: "1000", grupoCompras: "001",
-      moneda: s.moneda ?? prov.defaults.moneda ?? "COP",
-      condicionPago: pago.codigo,
-      items: s.items.map((it, k) => ({ item: (k + 1) * 10, descripcion: it.descripcion, cantidad: it.cantidad, precioUnitario: it.valorUnitario, indicadorIva: iva.codigo, centroCosto: s.centroCosto! })),
-      textoCabecera: `Solicitud ${id} · ${s.justificacion ?? ""}`.trim(),
-      retroactiva: ev.retroactiva,
-      justificacionExcepcion: justificacion?.trim() || undefined,
-      aprobadoPor: caso.aprobacion?.aprobadorEmail ?? caso.aprobacion?.aprobadorNombre ?? "?",
-      creadoPor: "agente-oc",
-    },
-  };
-}
-
-export const crearOrdenCompra = defineTool({
-  name: "crear_orden_compra",
-  description: "Crea la orden de compra en SAP (simulado). Re-ejecuta los controles: rechaza si el dictamen es BLOQUEADA; si es REQUIERE_REVISION exige 'justificacion_excepcion'. Idempotente por id de solicitud (no duplica OC).",
-  schema: z.object({
-    id: SolicitudId,
-    justificacion_excepcion: z.string().max(1000).optional().describe("Obligatoria si el dictamen es REQUIERE_REVISION: por qué se acepta la excepción y quién la autoriza."),
-  }),
-  requiresConfirmation: true,
-  confirmationSummary: ({ id, justificacion_excepcion }) => {
-    try {
-      const { ev, req, error } = construirPo(id, justificacion_excepcion);
-      if (error) return `**${id}** — ${error}`;
-      return `Crear OC en SAP para **${id}** · proveedor ${req!.proveedorNit} · ${req!.items.length} posición(es) · total con IVA **${money(ev.montos.totalCalculado)}** · dictamen **${ev.dictamen}**${ev.retroactiva ? " · ⚠ RETROACTIVA" : ""}${justificacion_excepcion ? `\nJustificación: ${justificacion_excepcion}` : ""}`;
-    } catch (e) { return `Crear OC para ${id}`; }
-  },
-  run: async ({ id, justificacion_excepcion }) => {
-    const { ev, req, error } = construirPo(id, justificacion_excepcion);
-    if (error) { auditar("oc_rechazada", { id, motivo: error }); throw new Error(error); }
-    const r = await sap.createPurchaseOrder(req!);
-    auditar(r.duplicada ? "oc_duplicada_evitada" : "oc_creada", { id, numero: r.numero, dictamen: ev.dictamen, retroactiva: ev.retroactiva, justificacion: justificacion_excepcion });
-    return { numero_oc: r.numero, duplicada: r.duplicada, total_con_iva: ev.montos.totalCalculado, dictamen: ev.dictamen, retroactiva: ev.retroactiva };
-  },
-});
-
-export const consultarOrdenCompra = defineTool({
-  name: "consultar_orden_compra",
-  description: "Consulta una OC en SAP por número, o por id de solicitud. Sin parámetros lista todas las OC creadas.",
-  schema: z.object({ numero: z.string().optional(), id_solicitud: z.string().optional() }),
-  run: async ({ numero, id_solicitud }) =>
-    numero ? (await sap.getPurchaseOrder(numero)) ?? { encontrada: false } : id_solicitud ? (await sap.findByIdempotencyKey(id_solicitud)) ?? { encontrada: false } : sap.list(),
-});
-
-export const redactarRespuesta = defineTool({
-  name: "redactar_respuesta",
-  description: "Genera el BORRADOR del correo de respuesta al solicitante (no lo envía) a partir del dictamen y la OC si existe.",
-  schema: z.object({ id: SolicitudId }),
-  run: async ({ id }) => {
-    const caso = cargarCaso(id); const ev = evaluar(caso); const oc = await sap.findByIdempotencyKey(id);
-    const fallas = ev.controles.filter((c) => c.estado === "FALLA");
-    const cuerpo = oc
-      ? `Hola ${caso.solicitud.solicitante.nombre ?? ""},\n\nSe creó la orden de compra ${oc.numero} por ${money(ev.montos.totalCalculado)} (IVA incluido) para el proveedor ${oc.proveedorNit}.${ev.retroactiva ? "\n\nNota: la compra se registró como RETROACTIVA (factura previa a la OC). Recuerda que el proceso exige OC antes de recibir bienes/servicios." : ""}\n\nSaludos,\nCompras`
-      : `Hola ${caso.solicitud.solicitante.nombre ?? ""},\n\nTu solicitud ${id} no pudo convertirse en orden de compra. Motivos:\n${fallas.map((f) => `- ${f.control}: ${f.detalle}`).join("\n")}\n${ev.aprobadorRequerido ? `\nAprobador requerido según monto: ${ev.aprobadorRequerido}.` : ""}\n\nPor favor corrige y reenvía.\n\nSaludos,\nCompras`;
-    return { para: caso.solicitud.solicitante.email ?? caso.correo?.de, asunto: `RE: ${caso.correo?.asunto ?? id}`, cuerpo, enviado: false };
-  },
-});
-
-export const reporteDesvios = defineTool({
-  name: "reporte_desvios",
-  description: "Evalúa todas las solicitudes y genera un reporte (markdown en /out/reportes/) con dictámenes, compras retroactivas y controles fallidos más frecuentes.",
-  schema: z.object({}),
-  run: () => {
-    const evs = listarCasos().map((id) => evaluar(cargarCaso(id)));
-    const conteo: Record<string, number> = {};
-    evs.forEach((e) => e.controles.filter((c) => c.estado === "FALLA").forEach((c) => (conteo[`${c.id} ${c.control}`] = (conteo[`${c.id} ${c.control}`] ?? 0) + 1)));
-    const md = [
-      "# Reporte de controles y desvíos", "",
-      "| Solicitud | Dictamen | Total | Retroactiva | Fallas |", "|---|---|---|---|---|",
-      ...evs.map((e) => `| ${e.id} | ${e.dictamen} | ${money(e.montos.totalCalculado)} | ${e.retroactiva ? "SÍ" : "no"} | ${e.controles.filter((c) => c.estado === "FALLA").map((c) => c.id).join(", ") || "—"} |`),
-      "", "## Controles que más fallan", "", ...Object.entries(conteo).sort((a, b) => b[1] - a[1]).map(([k, v]) => `- ${k}: ${v}`),
-    ].join("\n");
-    const file = out("reportes", "desvios.md"); writeFileSync(file, md);
-    return { archivo: "/out/reportes/desvios.md", resumen: evs.map((e) => ({ id: e.id, dictamen: e.dictamen, retroactiva: e.retroactiva })), markdown: md };
-  },
-});
-
-export const ocTools = [listarSolicitudes, leerSolicitud, consultarMaestro, validarSolicitud, crearOrdenCompra, consultarOrdenCompra, redactarRespuesta, reporteDesvios];
