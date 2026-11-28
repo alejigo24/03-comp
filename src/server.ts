@@ -5,7 +5,7 @@ import { serveStatic } from "@hono/node-server/serve-static";
 import { z } from "zod";
 import { Agent } from "./core/agent.js";
 import { tools, APP } from "./tools/index.js";
-import { OUT_DIR } from "./data/paths.js";
+const OUT_DIR = process.env.OUT_DIR ?? "out";
 import { guardConfig, isAuthorized, login, rateLimitLogin, rateLimitMessages, rateLimitSessions, requireAccess } from "./core/guard.js";
 
 const agent = new Agent({ promptPath: "agent/prompt.md", knowledgePaths: ["src/knowledge/ordenes-compra.md"], tools });

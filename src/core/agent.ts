@@ -3,7 +3,7 @@ import { randomUUID } from "node:crypto";
 import { executeTool, type AnyTool, type ToolResult } from "./tool.js";
 import { procesarMensajeUsuario } from "./confirmaciones.js";
 import { registrarLog } from "../domain/orden.js";
-import { availableProviders, createProvider, defaultProvider, LLMError, type LLMProvider, type ProviderId, type ToolCall, type ToolOutcome } from "./llm.js";
+import { availableProviders, createProvider, defaultProvider, LLMError, type LLMProvider, type ProviderId, type ToolCall, type ToolOutcome } from "../llm/index.js";
 
 /** Eventos que el backend devuelve al front para pintar el ciclo del agente. */
 export type AgentEvent =
