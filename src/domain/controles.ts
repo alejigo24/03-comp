@@ -89,7 +89,7 @@ export function validar(p: Paquete, m: Maestros): Validacion {
   // RC5 · cotización vs solicitud (tolerancia 2 %)
   if (!p.cotizacion) confirmaciones.push({ codigo: "RC5", detalle: "No hay cotización del proveedor en el paquete." });
   else {
-    const desv = Math.abs(p.cotizacion.total - s.valor_total) / s.valor_total;
+    const desv = s.valor_total > 0 ? Math.abs(p.cotizacion.total - s.valor_total) / s.valor_total : 1;
     if (desv > 0.02) confirmaciones.push({ codigo: "RC5", detalle: `La cotización (${cop(p.cotizacion.total)}) difiere ${(desv * 100).toFixed(1)} % de la solicitud (${cop(s.valor_total)}); tolerancia 2 %.`, valores: { solicitud: s.valor_total, cotizacion: p.cotizacion.total, desviacion_pct: +(desv * 100).toFixed(2) } });
   }
 
@@ -104,7 +104,10 @@ export function validar(p: Paquete, m: Maestros): Validacion {
   }
 
   // RC7 · condiciones de pago ausentes → derivadas del proveedor (solo se informa)
-  if (s.condiciones_pago) derivados.condiciones_pago = { valor: s.condiciones_pago, fuente: "solicitud" };
+  if (s.condiciones_pago) {
+    derivados.condiciones_pago = { valor: s.condiciones_pago, fuente: "solicitud" };
+    if (!m.pagos.some((x) => x.codigo === s.condiciones_pago)) confirmaciones.push({ codigo: "RC7", detalle: `La condición de pago ${s.condiciones_pago} no existe en el maestro de condiciones de pago.` });
+  }
   else if (prov) {
     const cp = m.pagos.find((x) => x.codigo === prov.condiciones_pago_default);
     derivados.condiciones_pago = { valor: prov.condiciones_pago_default, fuente: "derivado (maestro.proveedores)" };

@@ -123,7 +123,7 @@ export function leerPaquete(directory: string, caso: string): Resultado<Paquete>
   if (existsSync(ruta("aprobacion.json"))) {
     const aj = leerJson(ruta("aprobacion.json"));
     const a = aj.ok ? AprobacionSchema.safeParse(aj.data) : null;
-    if (a?.success) aprobacion = { de: a.data.de, para: a.data.para, fecha: a.data.fecha, asunto: a.data.asunto, aprobado: /\baprobado\b/i.test(a.data.cuerpo), texto: a.data.cuerpo };
+    if (a?.success) aprobacion = { de: a.data.de, para: a.data.para, fecha: a.data.fecha, asunto: a.data.asunto, aprobado: /\baprobado\b/i.test(a.data.cuerpo) && !/\bno\s+(est[aá]\s+)?aprobado\b/i.test(a.data.cuerpo), texto: a.data.cuerpo };
   }
   if (!aprobacion) faltantes.push("aprobacion");
 

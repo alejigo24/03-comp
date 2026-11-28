@@ -153,6 +153,19 @@ El agente **no las rechaza** (la política no está definida y el proveedor debe
 | Sesiones **en memoria** | Archivo o base de datos | El PRD lo permite; simplicidad. Un redeploy borra conversaciones (el chat lo informa claramente). |
 | Gemini tier gratuito con fallback de modelos y rotación de keys | Un solo modelo pago | Costo cero para la prueba y resiliencia ante 503/429; el adaptador permite cambiar a Claude sin tocar el ciclo. |
 
+### Dependencias y por qué
+
+| Dependencia | Para qué / alternativa descartada |
+|---|---|
+| `zod` | Obligatorio por el PRD: esquemas de argumentos de herramientas, del paquete/payload y validación antes de ejecutar. |
+| `hono + @hono/node-server` | Servidor HTTP mínimo (≈ 15 kB), tipado, con middleware para el código de acceso y límites; corre igual en Node y Bun. Descartado Express (más pesado, sin tipos nativos) y Next.js (innecesario para una API + HTML plano). |
+| `@google/genai` | SDK oficial de Gemini (proveedor por defecto, tier gratuito): function calling y manejo de errores tipados (429/503) para rotar keys y modelos. |
+| `@anthropic-ai/sdk` | SDK oficial de Claude, proveedor alternativo seleccionable; demuestra que el adaptador `src/llm/` desacopla el proveedor del ciclo. |
+| `tsx + typescript` | Ejecutar TypeScript sin paso de compilación (`npm run dev`, `npm run demo`) y `tsc --noEmit` para verificar tipos en modo estricto. |
+| `pdf-lib` | Generar `aprobacion.pdf` (HU-4 P1) sin dependencias nativas ni navegador. |
+
+Sin base de datos ni frameworks de agentes: el ciclo del agente son ~150 líneas propias en `src/core/agent.ts`, para poder explicar cada línea.
+
 ## 9. Supuestos
 
 - `fecha_solicitud` y fechas de factura/aprobación se comparan por **día** (se ignora la hora y la zona).

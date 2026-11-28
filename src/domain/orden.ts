@@ -3,7 +3,7 @@
  * Todo valor del payload sale de solicitud / cotización / maestros / derivados; nunca del modelo.
  */
 import { createHash } from "node:crypto";
-import { appendFileSync, existsSync, mkdirSync, writeFileSync } from "node:fs";
+import { appendFileSync, existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { PDFDocument, StandardFonts } from "pdf-lib";
 import { OrdenCompraSchema, type OrdenCompra } from "../sap/adapter.js";
@@ -112,6 +112,9 @@ export function registrarControl(directory: string, fila: { solicitud_id: string
   const f = join(outDir(directory), "control.csv");
   const cols = ["solicitud_id", "resultado", "numero_oc", "retroactiva", "bloqueos", "confirmaciones", "ts"];
   if (!existsSync(f)) writeFileSync(f, cols.join(",") + "\n");
+  // Validar y crear pueden registrar el mismo intento: no se repite la fila consecutiva idéntica.
+  const previas = readFileSync(f, "utf8").trim().split("\n").filter((l) => l.startsWith(`${fila.solicitud_id},`));
+  if (previas.at(-1)?.startsWith(`${fila.solicitud_id},${fila.resultado},`)) return;
   const celda = (v: string) => (/[",\n]/.test(v) ? `"${v.replace(/"/g, '""')}"` : v);
   const vals = [fila.solicitud_id, fila.resultado, fila.numero_oc, String(fila.retroactiva), fila.bloqueos.join("|"), fila.confirmaciones.join("|"), new Date().toISOString()];
   appendFileSync(f, vals.map(celda).join(",") + "\n");

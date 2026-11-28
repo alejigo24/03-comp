@@ -26,7 +26,10 @@ export function pendientesDe(sessionId: string): string[] {
   return [...(pendientes.get(sessionId) ?? [])];
 }
 
-const SI = /\b(s[ií]|confirmo|confirmado|apruebo|aprobado|procede|proceder|adelante|cr[eé]ala|crearla|dale|ok)\b/i;
+// Confirmación explícita: el mensaje EMPIEZA afirmando ("sí", "confirmo", "procede"…) o contiene "confirmo" / "confirmado".
+// Una pregunta ("¿qué monto fue aprobado?") o un "ok, muéstrame…" no confirma nada.
+const SI_INICIO = /^\s*(s[ií]|confirmo|confirmado|apruebo|procede|proceder|adelante|cr[eé]ala|cr[eé]alas|reg[ií]stralo|env[ií]alo|dale)(?![a-záéíóúñ])/i;
+const SI_EXPLICITO = /\b(confirmo|confirmado)\b/i;
 // Negación al inicio del mensaje ("no", "no confirmo", "rechazo…"); "sí, no hay problema" sigue siendo un sí.
 const NO = /^\s*(no\b|no confirmo|rechaz|cancel|detente|espera)/i;
 
@@ -38,7 +41,7 @@ export function procesarMensajeUsuario(sessionId: string, texto: string): string
   const pend = pendientes.get(sessionId);
   if (!pend?.size) return [];
   if (NO.test(texto)) { pend.clear(); return []; }
-  if (!SI.test(texto)) return [];
+  if (texto.includes("?") || !(SI_INICIO.test(texto) || SI_EXPLICITO.test(texto))) return [];
   const mencionados = [...pend].filter((c) => texto.toLowerCase().includes(c) || texto.includes(c.replace("sol-", "")));
   const elegidos = mencionados.length ? mencionados : [...pend];
   for (const c of elegidos) { set(confirmados, sessionId).add(c); pend.delete(c); }

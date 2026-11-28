@@ -8,4 +8,3 @@ if (existsSync(".env")) {
   const vars = parseEnv(readFileSync(".env", "utf8")) as Record<string, string>;
   for (const [k, v] of Object.entries(vars)) if (v !== "") process.env[k] = v;
 }
-process.env.FECHA_REFERENCIA ??= "2026-05-30";

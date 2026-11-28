@@ -48,9 +48,18 @@ export const validar = tool({
   async execute({ caso: c }, ctx) {
     const r = evaluar(ctx.directory, c);
     if (!r.ok) return errJson(r.error);
-    // Si hay confirmaciones, el caso queda pendiente: el próximo "confirmo" del usuario lo habilita.
-    if (r.validacion.apta && r.validacion.confirmaciones.length) marcarPendiente(ctx.sessionId, resolverCaso(c));
-    return okJson(r.validacion);
+    const v = r.validacion;
+    const existente = await new MockSapAdapter(ctx.directory).buscarOrdenPorReferencia(r.paquete.solicitud.solicitud_id);
+    const fila = { solicitud_id: r.paquete.solicitud.solicitud_id, retroactiva: v.retroactiva, bloqueos: codigos(v.bloqueos), confirmaciones: codigos(v.confirmaciones) };
+    // HU-5 / O4: un intento bloqueado o pendiente queda en control aunque el agente (correctamente) no llame oc_crear.
+    if (!v.apta) registrarControl(ctx.directory, { ...fila, resultado: "BLOQUEADA", numero_oc: "" });
+    else if (v.confirmaciones.length && !existente) {
+      registrarControl(ctx.directory, { ...fila, resultado: "PENDIENTE_CONFIRMACION", numero_oc: "" });
+      marcarPendiente(ctx.sessionId, resolverCaso(c)); // el próximo "confirmo" del usuario lo habilita
+    }
+    // HU-2: `derivados` reporta solo lo completado desde maestros (no lo que ya venía en la solicitud).
+    const derivados = Object.fromEntries(Object.entries(v.derivados).filter(([, d]) => d && d.fuente !== "solicitud"));
+    return okJson({ ...v, derivados, ...(existente ? { oc_existente: existente.numero_oc } : {}) });
   },
 });
 
