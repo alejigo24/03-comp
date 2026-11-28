@@ -1,12 +1,13 @@
 {
-  "name": "reto-03-ordenes-compra",
+  "name": "agente-ordenes-compra",
   "version": "1.0.0",
-  "description": "",
+  "description": "Agente conversacional de órdenes de compra (SAP simulado) — reto técnico 03",
   "scripts": {
     "dev": "tsx watch src/server.ts",
     "start": "tsx src/server.ts",
     "demo": "tsx demo.ts",
     "typecheck": "tsc --noEmit",
+    "prueba:chat": "tsx scripts/prueba-chat.ts",
     "gemini:models": "tsx scripts/gemini-models.ts"
   },
   "keywords": [],

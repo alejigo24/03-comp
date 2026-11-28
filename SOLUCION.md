@@ -1,203 +1,201 @@
-# SOLUCIÓN — Reto 3: Agente de Órdenes de Compra
+# SOLUCIÓN — Reto 03 · Agente conversacional "Órdenes de Compra SAP"
 
-> Agente conversacional en TypeScript (Node 20+) que lee solicitudes de compra recibidas por correo, aplica una matriz de controles determinista y crea órdenes de compra en un SAP simulado, siempre con confirmación humana antes de escribir.
-
-- **URL pública:** https://03-comp-production.up.railway.app (código de acceso: se entrega a los evaluadores)
-- **Repositorio:** https://github.com/alejigo24/03-comp (privado; acceso para evaluadores bajo solicitud)
-- **Verificación sin LLM:** `npm run demo`
+- **Link de prueba:** https://03-comp-production.up.railway.app (código de acceso en el [README](README.md))
+- **Repositorio:** https://github.com/alejigo24/03-comp
+- **Verificación sin modelo:** `npm install && npm run demo`
 
 ---
 
-## 1. Arquitectura
+## 1. Problema en una frase
+
+La analista administrativa digita a mano en SAP cada OC (proveedor, centro de costo, IVA, aprobador, condiciones de pago) y valida "de memoria" que el aprobador pueda aprobar ese monto en ese centro: esto le duele a **Administración** (tiempo y errores que se corrigen en cierre), a **Contabilidad/Auditoría** (control no sistemático) y a la **Dirección** (no sabe cuántas OC son retroactivas).
+
+## 2. Arquitectura
 
 ```
-┌──────────── Frontend (public/index.html) ────────────┐
-│ Chat · tarjetas de tool calls · tarjeta de           │
-│ confirmación humana (Aprobar / Rechazar) · costo     │
-└───────────────┬──────────────────────────────────────┘
-                │ POST /api/chat · POST /api/confirm
-┌───────────────▼──────────── Backend (Hono) ──────────┐
-│ src/server.ts           API HTTP + estáticos         │
-│ src/core/agent.ts       Ciclo del agente (Claude)    │
-│ src/core/tool.ts        Herramientas zod → JSON Schema│
-│ agent/prompt.md         System prompt (separado)     │
-├──────────────────────────────────────────────────────┤
-│ src/tools/oc.ts         8 herramientas tipadas (zod) │
-├──────────────────────────────────────────────────────┤
-│ src/domain/             Lógica de negocio pura       │
-│   maestros.ts           Adaptador de maestros        │
-│   documentos.ts         Parser de solicitud/cotización/factura │
-│   controles.ts          Matriz de controles C01–C18  │
-│   sap.ts                Puerto SapAdapter + Mock     │
-├──────────────────────────────────────────────────────┤
-│ fixtures/reto-03/       Maestros y 6 solicitudes     │
-│ out/                    OC creadas, auditoría, reportes│
-└──────────────────────────────────────────────────────┘
+┌───────────────────────┐   HTTP (JSON)   ┌──────────────────────────────────────────────────────┐
+│ Front: public/        │ ──────────────▶ │ Backend: src/server.ts (Hono, Node 20+)              │
+│ - historial del chat  │ ◀────────────── │  ├─ src/core/agent.ts   ciclo del agente (tope 25)   │
+│ - tarjeta por tool    │                 │  ├─ src/llm/            adaptador LLM (interfaz +    │
+│   call (args/result)  │                 │  │                      Gemini + Claude)             │
+│ - tarjeta naranja de  │                 │  ├─ src/core/confirmaciones.ts  CA3 (doble barrera)  │
+│   confirmación        │                 │  ├─ src/core/guard.ts   código de acceso + límites   │
+└───────────────────────┘                 │  └─ src/tools/oc.ts     herramientas oc_* (zod)      │
+                                          │        ├─ src/domain/   paquete, RC1–RC10, payload,  │
+                                          │        │                evidencia, control           │
+                                          │        └─ src/sap/      SapAdapter + mock            │
+                                          └──────────┬─────────────────────────┬────────────────┘
+                                                     │                         │
+                                        fixtures/reto-03 (solo lectura)   out/ (escritura)
+                                                                          ├─ sap/ordenes.jsonl
+                                                                          ├─ control.csv · log.jsonl
+                                                                          └─ <caso>/trazabilidad.json,
+                                                                             aprobacion.txt/.pdf
 ```
 
-**Principio central: el LLM orquesta y explica; el código decide.** Los controles, montos, dictámenes e idempotencia viven en funciones deterministas. El modelo no puede crear una OC que la matriz bloquea: `crear_orden_compra` vuelve a evaluar los controles dentro de la herramienta aunque el modelo diga otra cosa.
-
-| Capa | Responsabilidad | ¿Usa LLM? |
+| Qué | Dónde | Por qué ahí |
 |---|---|---|
-| `agent/prompt.md` | Rol, flujo, reglas, formato | — |
-| `src/core/agent.ts` | Bucle de herramientas, pausa para confirmación, costo | Sí |
-| `src/tools/oc.ts` | Contrato zod de cada acción, auditoría | No |
-| `src/domain/*` | Reglas de negocio y adaptadores | No |
+| **Comportamiento** (rol, reglas del agente, formato) | `agent/prompt.md` | Se ajusta el tono o el flujo sin tocar código. |
+| **Conocimiento** del proceso (RC1–RC10, SAP, retroactivas) | `src/knowledge/ordenes-compra.md` | Un cambio de reglas de negocio se documenta sin tocar el servidor; se concatena al system prompt. |
+| **Ejecución** (lo único que produce valores) | `src/tools/oc.ts` → `src/domain/*`, `src/sap/*` | Determinista, importable desde `demo.ts` sin servidor ni modelo. |
 
-## 2. Ciclo del agente
+API (documentada en el README): `POST /api/session`, `POST /api/chat` → `{ reply, toolCalls[], needsConfirmation, events[] }`, `GET /api/sessions/:id`, `GET /api/health` → `{ ok, provider, model }` (sin claves).
 
-1. El usuario escribe → `POST /api/chat`.
-2. `Agent.loop` llama al modelo (Claude `claude-opus-5-5` con thinking adaptativo, o Gemini según `LLM_PROVIDER` o el selector del chat) con el system prompt (en caché) y las herramientas.
-3. Si Claude pide herramientas:
-   - **De solo lectura** (`listar_solicitudes`, `leer_solicitud`, `validar_solicitud`, `consultar_*`, `redactar_respuesta`, `reporte_desvios`): se validan con zod, se ejecutan y su resultado vuelve al modelo.
-   - **Con efecto** (`crear_orden_compra`, `requiresConfirmation: true`): el bucle **se detiene**, guarda el turno pendiente y el frontend muestra una tarjeta resaltada con el resumen (proveedor, total, dictamen, si es retroactiva).
-4. El humano aprueba o rechaza → `POST /api/confirm`. Si aprueba, se ejecuta; si rechaza, se devuelve un `tool_result` de error con su comentario y el modelo debe replantear.
-5. El ciclo continúa hasta `end_turn` (límite de 15 iteraciones). Cada respuesta reporta tokens y costo acumulado.
+## 3. Ciclo del agente
 
-Manejo de errores: entrada inválida → error zod legible devuelto al modelo (se autocorrige); errores de la API (429, 401, 5xx) → mensaje claro sin perder el historial; `refusal` → `fallbacks: "default"` del servidor.
+`Agent.chat()` (src/core/agent.ts):
 
-## 3. Herramientas
+1. Guarda el mensaje del usuario y pasa por `procesarMensajeUsuario`: si hay casos **pendientes de confirmación** y el mensaje confirma ("confirmo", "sí", "procede"…), esos casos pasan a confirmados.
+2. Bucle **modelo → herramientas → modelo** con **tope de 25 iteraciones** por turno (`MAX_ITERACIONES`) y **tope de tokens por sesión** (`MAX_TOKENS_SESION`, 300 000). Al llegar al tope responde con lo que tiene.
+3. Cada `tool_call` se valida con **zod** antes de ejecutar; un error de validación vuelve al modelo como texto para que se corrija. Las herramientas devuelven siempre `{ ok, data | error }` como string y **nunca lanzan**.
+4. Toda llamada queda en el historial visible (tarjetas en el chat), en `GET /api/sessions/:id` y en `out/log.jsonl` (CA4).
+5. Errores del proveedor (429, 503, timeout) se muestran en lenguaje claro y **la sesión no muere** (CA5); el mensaje fallido se deshace para poder reintentar.
 
-| Herramienta | Tipo | Qué hace |
-|---|---|---|
-| `listar_solicitudes` | lectura | Buzón: remitente, asunto, adjuntos, OC existente |
-| `leer_solicitud` | lectura | Correo + solicitud + cotización/factura parseadas (+ campos no detectados) + aprobación |
-| `consultar_maestro` | lectura | Proveedores, centros de costo, IVA, condiciones de pago |
-| `validar_solicitud` | lectura | Matriz de controles → `APTA_PARA_OC` / `REQUIERE_REVISION` / `BLOQUEADA` |
-| `crear_orden_compra` | **escritura + confirmación** | Re-valida, exige justificación si hay excepción, crea OC idempotente |
-| `consultar_orden_compra` | lectura | OC por número o por solicitud |
-| `redactar_respuesta` | lectura | Borrador de correo al solicitante (no envía) |
-| `reporte_desvios` | lectura | Reporte markdown con dictámenes y retroactivas |
+**Confirmación humana (CA3) con doble barrera:**
+- Si `oc_validar`/`oc_crear` detectan confirmaciones, el caso queda **pendiente en la sesión** y el agente **termina el turno con una pregunta explícita**; el front muestra una tarjeta naranja.
+- Solo el **siguiente mensaje del usuario** puede confirmar (los botones "Confirmo / No confirmo" envían ese mensaje).
+- `oc_crear(confirmado=true)` verifica en el servidor que el usuario realmente confirmó. Si el modelo intenta pasar `confirmado=true` por su cuenta, la herramienta lo rechaza (demo.ts lo demuestra).
 
-## 4. Matriz de controles implementada
+## 4. Elección del modelo
 
-| ID | Control | Severidad | Fuente |
+| | |
+|---|---|
+| **Proveedor por defecto** | Google Gemini · `gemini-4-hydrogen` (tier gratuito de AI Studio), con respaldo automático a `gemini-3.5-flash-lite` y `gemini-3.8-flash` ante saturación (503) y rotación de varias keys ante 429. |
+| **Alternativo** | Anthropic Claude (`claude-opus-5-5`), seleccionable en el chat. Cambiar de proveedor no toca el ciclo del agente (interfaz `LLMProvider` en `src/llm/adapter.ts`). |
+| **Por qué** | Buen uso de herramientas y razonamiento con costo cero en el tier gratuito para la prueba; la lógica pesada es determinista, así que el modelo solo orquesta y redacta. |
+
+**Costo medido** (sol-001 de punta a punta: 6 pasos del modelo, ≈ 13 000 tokens de entrada y ≈ 1 900 de salida acumulados):
+
+| Modelo | USD / 1M tokens (entrada · salida) | Por caso | 1 000 casos/mes |
 |---|---|---|---|
-| C01 | Proveedor existe en el maestro (NIT con/sin DV) | Bloqueante | proveedores.json |
-| C02 | Proveedor activo / no bloqueado | Bloqueante | proveedores.json |
-| C03 | NIT de la cotización = proveedor | Bloqueante | cotizacion.txt |
-| C04 | Centro de costo válido | Bloqueante | centros-costo.json |
-| C05 | Subárea pertenece al centro | Bloqueante | centros-costo.json |
-| C06 | Indicador de IVA válido | Bloqueante | indicadores-iva.json |
-| C07 | Tasa IVA cotización = indicador | Revisión | cotización vs maestro |
-| C08 | Ítems (cantidad, precio) = cotización | Revisión | solicitud vs cotización |
-| C09 | Total solicitud = total cotización (±1%) | Revisión | cálculo |
-| C10 | Cotización vigente a la fecha | Revisión | validez de la oferta |
-| C11 | Existe aprobación explícita | Bloqueante | aprobacion.json |
-| C12 | Aprobador = líder o escalamiento del centro | Bloqueante | centros-costo.json |
-| C13 | Monto ≤ tope del aprobador | Bloqueante | tope por líder |
-| C14 | Monto aprobado cubre el total | Revisión | aprobacion.json |
-| C15 | Condición de pago válida | Bloqueante | condiciones-pago.json |
-| C16 | Condición de pago = default del proveedor | Info | proveedores.json |
-| C17 | Correo desde dominio corporativo | Revisión | correo.json |
-| C18 | Sin factura anterior a la OC (no retroactiva) | Revisión | factura.txt |
+| gemini-4-hydrogen (tier gratuito, el configurado) | 0 · 0 | $0 (con límites de tasa) | $0 |
+| gemini-4-hydrogen (tier pago) | 1,50 · 7,50 | ≈ $0,034 | ≈ $34 |
+| gemini-3.5-flash-lite (tier pago) | 0,30 · 2,50 | ≈ $0,009 | ≈ $9 |
+| Claude Opus 5.5 | 4 · 20 | ≈ $0,09 | ≈ $90 |
 
-**Dictamen:** cualquier bloqueante en falla → `BLOQUEADA`; si no, cualquier revisión en falla → `REQUIERE_REVISION` (OC solo con justificación + confirmación); si no → `APTA_PARA_OC`.
+Con datos reales de clientes se usaría un tier pago (el gratuito puede usar los datos para mejorar productos de Google).
 
-### Resultado de `demo.ts`
+## 5. Matriz de controles (RC1–RC10)
 
-| Solicitud | Dictamen | Controles en falla | OC |
+Implementadas en `src/domain/controles.ts` (`validar()`), devuelven `{ apta, bloqueos[], confirmaciones[], derivados, retroactiva }`; cada hallazgo trae código, detalle, **acción sugerida** y valores.
+
+| Regla | Implementación | Tipo | Caso que la dispara |
 |---|---|---|---|
-| sol-001 | APTA_PARA_OC | — | creada |
-| sol-002 | BLOQUEADA | C13 (excede tope del líder → escalar) | — |
-| sol-003 | BLOQUEADA | C02 (proveedor bloqueado) | — |
-| sol-004 | REQUIERE_REVISION | C07, C08, C09 (IVA y precio distintos) | — |
-| sol-005 | REQUIERE_REVISION · retroactiva | C18 | creada con excepción |
-| sol-006 | BLOQUEADA | C05, C12, C16, C17 | — |
+| RC1 | Proveedor por NIT (sin dígito de verificación: `900.555.111-2` = `900555111`); sin NIT, por **nombre normalizado** (sin tildes ni sufijos S.A.S./Ltda.); debe estar `activo` | Bloqueo | sol-002 (no existe) · sol-006 se identifica por nombre |
+| RC2 | Aprobación existe, contiene "Aprobado" (palabra completa) y `de` ∈ aprobadores del centro; si es aprobador de otro centro, se dice cuál | Bloqueo | sol-003 (fvargas es de CC-3030) |
+| RC3 | `valor_total` ≤ tope del aprobador; si el aprobador no es del centro, se evalúa contra el **tope máximo del centro** | Bloqueo | sol-003 (74 M > 30 M) |
+| RC4 | Centro existe y la subárea le pertenece | Bloqueo | — |
+| RC5 | `|cotización − solicitud| / solicitud ≤ 2 %`; sin cotización → confirmación | Confirmación | sol-004 (26,5 M vs 25 M = 6 %) |
+| RC6 | IVA ausente → `indicador_iva_default` del proveedor + confirmación | Confirmación + derivado | sol-006 (C1) |
+| RC7 | Condiciones de pago ausentes → default del proveedor, solo se informa | Derivado | sol-006 (Z030) |
+| RC8 | `factura.fecha < fecha_solicitud` → `retroactiva = true` + confirmación + registro en control | Confirmación | sol-005 |
+| RC9 | Fecha de aprobación ≥ fecha de solicitud | Confirmación | — |
+| RC10 | `|cantidad × valor_unitario − valor_total| ≤ 1` | Bloqueo | — |
 
-> `<<actualizar esta tabla con la salida real de npm run demo sobre los fixtures oficiales>>`
+**Resultado de `demo.ts` con los fixtures entregados:**
 
-`demo.ts` también prueba: que una OC bloqueada no se puede crear, la idempotencia (un reintento no duplica) y que zod rechaza entradas inválidas.
+| Caso | Apta | Retroactiva | Resultado |
+|---|---|---|---|
+| sol-001 | ✅ | no | OC 4500000001 sin intervención; 2.ª ejecución → mismo número (idempotente) |
+| sol-002 | ⛔ | no | Bloqueada RC1: proveedor inexistente → crear proveedor en SAP |
+| sol-003 | ⛔ | no | Bloqueada RC2 + RC3: aprobador de otro centro y monto sobre el tope del centro |
+| sol-004 | ✋ | no | Confirmación RC5 → tras "confirmo", OC 4500000002 |
+| sol-005 | ✋ | **sí** | Confirmación RC8 → OC 4500000003, `retroactiva=true` en `out/control.csv` |
+| sol-006 | ✋ | no | Confirmación RC6 (IVA C1 derivado), RC7 informa Z030 → OC 4500000004 |
 
-## 5. Decisiones de diseño
+**La más difícil: RC1.** El NIT llega en tres formatos (`900555111`, `900.555.111-2`, ausente) y sin NIT hay que cruzar por nombre sin falsos positivos. Se normaliza quitando el dígito de verificación y, por nombre, se eliminan tildes, puntuación y sufijos societarios antes de comparar exacto (no difuso, para no "adivinar" un proveedor).
 
-- **Controles en código, no en el prompt.** Son auditables, testeables y reproducibles; el prompt solo indica cuándo usarlos. Cambiar un tope es cambiar un dato, no reentrenar un prompt.
-- **Doble barrera para escribir.** (1) confirmación humana en la UI; (2) la herramienta re-evalúa los controles. Ni un prompt injection en una cotización ni un error del modelo pueden crear una OC bloqueada.
-- **Idempotencia por id de solicitud.** Evita OC duplicadas por reintentos del modelo, de la red o del usuario.
-- **Adaptador de datos tolerante (`pick`).** Los maestros se leen con alias de campos (p. ej. `nit|NIT|id_fiscal`), así que un cambio de nombres en los fixtures no rompe la lógica.
-- **Parser determinista con "campos no detectados".** Si la cotización viene en otro formato, el parser declara qué no encontró y el modelo puede leer el texto original, pero no inventa valores.
-- **Puerto `SapAdapter`.** El agente no sabe si habla con un mock o con SAP real.
-- **Auditoría.** Cada validación y creación se registra en `out/auditoria.jsonl` (quién, qué, dictamen, justificación).
-- **Prompt caching.** El system prompt y las herramientas se cachean; en conversaciones largas las lecturas de caché cuestan una fracción de la entrada normal.
+## 6. Diseño del adaptador SAP real
 
-## 6. Análisis de costos del modelo
+La interfaz obligatoria vive en `src/sap/adapter.ts` (`consultarProveedor`, `crearOrden`, `buscarOrdenPorReferencia`); `src/sap/mock.ts` la implementa sobre `out/sap/`. La implementación real solo cambia esa clase.
 
-Supuestos por solicitud procesada en chat: ~4 llamadas al modelo, ~6.000 tokens de entrada por llamada (prompt + herramientas + historial, ~60 % servidos desde caché) y ~700 de salida por llamada.
+**Opción elegida (viabilidad no confirmada):** OData **`API_PURCHASEORDER_PROCESS_SRV`** si la empresa está en S/4HANA (API estándar, publicada en API Business Hub, sin ABAP a medida), expuesta vía **SAP Integration Suite / API Management** para no abrir el ERP directamente. Si es ECC, **RFC `BAPI_PO_CREATE1` + `BAPI_TRANSACTION_COMMIT`** detrás del mismo middleware. La carga por archivo queda como Plan B.
 
-| Modelo | Entrada $/MTok | Salida $/MTok | Costo aprox. por solicitud | 1.000 solicitudes/mes |
-|---|---|---|---|---|
-| Claude Opus 5.5 (actual) | 4,00 | 20,00 | ≈ $0,10 | ≈ $100 |
-| Claude Sonnet 5.5 | 2,00 | 10,00 | ≈ $0,05 | ≈ $50 |
-| Claude Haiku 5.5 | 0,10 | 0,50 | ≈ $0,003 | ≈ $3 |
-| Gemini 4 Hydrogen (tier pago) | 1,50 | 7,50 | ≈ $0,04 | ≈ $38 |
-| Gemini 3.5 Flash-Lite (tier pago) | 0,30 | 2,50 | ≈ $0,01 | ≈ $10 |
-| Gemini (tier gratuito de AI Studio, el configurado) | 0 | 0 | $0 (con límites de tasa) | $0 |
+**Mapeo del payload 7.4:**
 
-**Proveedor alternativo: Gemini.** El agente funciona igual con Google Gemini (`LLM_PROVIDER=gemini`), que se elige por conversación en el selector del chat. La capa `src/core/llm.ts` abstrae el proveedor: las herramientas, la confirmación humana y el frontend no cambian. Con el tier gratuito de AI Studio el costo es $0 (precios de referencia en tier pago, según aistudio.google.com/docs/pricing a noviembre de 2026: `gemini-4-hydrogen` $1,50 · $7,50; `gemini-3.8-flash` $0,75 · $3,75 hasta el 31-dic-2026; `gemini-3.5-flash-lite` $0,30 · $2,50; los Gemini 4 más caros, Carbon/Argon $2 · $10, que suben a $4 · $20 desde el 1-dic-2026, y Neon $3 · $15, no están en el tier gratuito y no se usan), a cambio de límites de solicitudes por minuto y por día (por eso las keys rotan ante un 429) y de que Google puede usar los datos del tier gratuito para mejorar sus productos. En producción con datos reales de clientes, conviene un tier pago o Vertex AI, o Claude con un acuerdo empresarial.
-
-- El costo real se ve en vivo en el encabezado del chat (tokens y USD acumulados por sesión).
-- Como la validación es determinista, se puede bajar a Sonnet o Haiku con poco riesgo; el modelo solo orquesta y redacta. Recomendación: medir con los 6 casos y elegir el modelo más barato que mantenga la calidad de las explicaciones.
-- El procesamiento masivo sin conversación (lotes nocturnos) no necesita LLM: es `demo.ts` como job.
-
-## 7. Diseño técnico del adaptador SAP real (producción)
-
-**Interfaz:** se implementa `SapAdapter` (`createPurchaseOrder`, `getPurchaseOrder`, `findByIdempotencyKey`) sin tocar herramientas ni prompt.
-
-| Aspecto | S/4HANA (recomendado) | ECC |
+| Payload | OData `A_PurchaseOrder` | BAPI_PO_CREATE1 |
 |---|---|---|
-| API | OData v2 `API_PURCHASEORDER_PROCESS_SRV` (`A_PurchaseOrder` + `to_PurchaseOrderItem` + `to_AccountAssignment`) | RFC `BAPI_PO_CREATE1` + `BAPI_TRANSACTION_COMMIT` |
-| Conectividad | SAP BTP Destination / Cloud Connector o API Management | SAP Gateway/RFC con `node-rfc` o middleware (CPI/MuleSoft) |
-| Autenticación | OAuth2 client credentials (usuario técnico) | Usuario técnico RFC con rol mínimo (ME21N) |
-| CSRF | `GET` con `x-csrf-token: fetch` antes del `POST` | N/A |
+| `sociedad` | `CompanyCode` | `POHEADER-COMP_CODE` |
+| `organizacion_compras` | `PurchasingOrganization` (+ `PurchasingGroup` por configuración) | `POHEADER-PURCH_ORG` |
+| `proveedor.codigo_sap` | `Supplier` (resuelto con `A_Supplier` por `TaxNumber1` = NIT) | `POHEADER-VENDOR` |
+| `moneda` · `condiciones_pago` | `DocumentCurrency` · `PaymentTerms` | `POHEADER-CURRENCY` · `PMNTTRMS` |
+| `referencia.solicitud_id` | `CorrespondncExternalReference` (clave de idempotencia) | `POHEADER-REF_1` |
+| `posiciones[].numero/descripcion/cantidad/unidad/precio_unitario` | `to_PurchaseOrderItem`: `PurchaseOrderItem`, `PurchaseOrderItemText`, `OrderQuantity`, `PurchaseOrderQuantityUnit`, `NetPriceAmount` | `POITEM-PO_ITEM/SHORT_TEXT/QUANTITY/PO_UNIT/NET_PRICE` |
+| `indicador_iva` | `TaxCode` | `POITEM-TAX_CODE` |
+| `centro_costo` (+ subárea como orden interna o texto) | `AccountAssignmentCategory = K`, `to_AccountAssignment.CostCenter` | `POACCOUNT-COSTCENTER`, `ACCTASSCAT = K` |
+| `aprobador` + `evidencia_sha256` | Nota de cabecera + adjunto (GOS / Attachment Service) con el PDF | Texto de cabecera + `BAPI_DOCUMENT` / GOS |
+| `excepciones` | Nota de cabecera estructurada | Texto de cabecera |
 
-**Mapeo de campos:** `CompanyCode`←sociedad, `PurchasingOrganization`/`PurchasingGroup`, `Supplier`←número de acreedor SAP (no NIT: se resuelve con `A_Supplier` filtrando `TaxNumber1`), `PaymentTerms`←condición de pago, `DocumentCurrency`, ítems con `PurchaseOrderQuantity`, `NetPriceAmount`, `TaxCode`←indicador IVA, `AccountAssignmentCategory = K` y `CostCenter`.
+**Autenticación y credenciales:** usuario técnico con rol mínimo (crear OC, leer acreedores), **OAuth2 client credentials** en Integration Suite (o usuario RFC en ECC). Las credenciales viven en un **vault** (Azure Key Vault / BTP Credential Store) y las lee solo el adaptador del backend; nunca el agente, el prompt ni el front.
 
-**Robustez:**
-- **Idempotencia:** guardar `idempotencyKey` en un campo de referencia (p. ej. `PurchaseOrder.YourReference` o un campo Z) y consultarlo antes de crear; además, una tabla propia `solicitud → OC` con bloqueo transaccional.
-- **Reintentos:** solo ante 5xx o timeouts, con backoff exponencial y verificando por idempotencia antes de reintentar. 4xx de negocio (`BAPIRET2` tipo E) → se devuelven al agente como error explicable, sin reintento.
-- **Validación previa en SAP:** opcionalmente `testrun = X` (BAPI) para simular antes de confirmar.
-- **Observabilidad:** correlation id por solicitud en logs, métricas de latencia y errores por tipo, alertas.
-- **Seguridad:** secretos en un vault, usuario técnico con mínimo privilegio, sin credenciales en el prompt ni en el contexto del modelo.
-- **Estrategias de liberación:** la OC se crea con el estado de liberación que defina SAP; el agente no la libera.
+**Idempotencia y errores parciales:** antes de crear, `buscarOrdenPorReferencia(solicitud_id)` consulta `CorrespondncExternalReference`; además, una tabla propia `solicitud → OC` con bloqueo transaccional evita carreras. Reintentos solo ante 5xx o timeout, con backoff y **verificando primero por referencia** (una OC pudo crearse aunque la respuesta se perdiera). Errores de negocio (`BAPIRET2` tipo E, 4xx OData) no se reintentan: se devuelven al agente como `{ ok:false, error }` explicable. En BAPI, sin `COMMIT` no queda nada parcial; en OData el deep insert es atómico por OC. Opcional: `TESTRUN = X` para simular antes de confirmar.
 
-## 8. Análisis crítico: desvío en órdenes retroactivas
+**Plan B si la conexión no es viable:** el agente igual elimina la digitación: genera (a) la OC **lista para pegar** en ME21N (tabla campo → valor), (b) un **archivo de carga masiva** (CSV/LSMW o plantilla de *Migration Cockpit*) con las OC aprobadas del día, y (c) el PDF de evidencia para adjuntar. La validación RC1–RC10 y el log de control siguen funcionando igual.
 
-**Qué pasa:** en sol-005 la factura (06/05/2026) es anterior a la solicitud (25/05) y a la aprobación (25/05). El servicio ya se prestó y se pide la OC "para legalizar". Es una OC *after the fact*: la OC deja de ser un control preventivo y se vuelve un trámite administrativo.
+## 7. Lectura del proceso: OC retroactivas
 
-**Riesgos:**
-- Compromisos sin presupuesto ni aprobación previa (el aprobador solo "firma" un hecho cumplido).
-- Elusión de topes de aprobación y de la selección de proveedores (sin competencia ni cotizaciones comparables).
-- Riesgo fiscal y contable: causación tardía, gasto en el periodo equivocado, posible rechazo del IVA descontable.
-- Riesgo de fraude: facilita pagos a proveedores sin validación previa.
-- Si el agente automatiza esto sin fricción, **normaliza el desvío**: "eficientiza" un mal proceso.
+En sol-005 la factura (10-ago) llegó **17 días antes** de la solicitud (27-ago) y la aprobación dice literalmente "ya llegó la factura, por favor crear la OC para poder radicarla". La OC ya no controla nada: **legaliza** un gasto que ocurrió sin aprobación previa. A la Dirección le diría:
 
-**Cómo lo trata la solución:**
-1. Lo detecta de forma determinista (C18: fecha de factura < solicitud o aprobación).
-2. No lo bloquea a ciegas (el proveedor debe cobrar), pero exige **justificación explícita + confirmación humana** y lo marca `retroactiva: true` en la OC y en la auditoría.
-3. Lo reporta en `reporte_desvios` para gestión.
+- **Es un riesgo de control, no un problema de digitación.** Una OC posterior a la factura elude el tope del aprobador (aprueba un hecho cumplido), la comparación de cotizaciones y el presupuesto; facilita gasto no autorizado y causación en el periodo equivocado.
+- **Ahora se puede medir:** cada intento queda en `out/control.csv` con `retroactiva`. El indicador clave es **% de OC retroactivas por centro de costo y por aprobador**, mensual.
+- **Propuesta de cambio de proceso:** (1) en SAP, activar *three-way match* y no radicar facturas sin OC previa; (2) política: una OC retroactiva requiere aprobación de un nivel superior (no del mismo líder) y justificación; (3) para compras recurrentes (papelería, licencias) crear **contratos marco u OC abiertas**, para que el camino correcto sea también el fácil; (4) revisar mensualmente a los centros con más retroactivas.
 
-**Recomendaciones de proceso:**
-- KPI de **% de OC retroactivas por área y por aprobador**, revisado mensualmente.
-- Política: la retroactiva requiere un aprobador superior (escalamiento) y no solo el líder; por encima de un umbral, Auditoría.
-- Causa raíz: si un área siempre compra antes de pedir OC (p. ej. capacitaciones), crear contratos marco u OC abiertas para que el flujo previo sea el camino fácil.
-- En SAP: bloquear la contabilización de facturas sin OC previa (three-way match: OC → entrada de mercancía/servicio → factura) para cortar el desvío en origen.
+El agente **no las rechaza** (la política no está definida y el proveedor debe cobrar), pero exige confirmación explícita y las marca, para que la decisión de tolerarlas o prohibirlas se tome con datos.
 
-## 9. Consideraciones de producción
+## 8. Decisiones y trade-offs
 
-- **Protección del despliegue público:** las keys solo viven en variables del servidor (nunca llegan al navegador ni al repositorio). Para que un tercero no agote la cuota usando el chat: límite de mensajes por IP y global por hora (`RATE_LIMIT_PER_HOUR`, `RATE_LIMIT_GLOBAL_PER_HOUR`), límite de sesiones nuevas, mensajes de máximo 4.000 caracteres y código de acceso opcional (`ACCESS_CODE`) que entrega una cookie HttpOnly firmada con HMAC y también protege los archivos de `/out`. Implementado en `src/core/guard.ts`.
-- Persistir sesiones y pendientes (Redis/Postgres) en lugar de memoria; hoy un reinicio pierde la conversación (no las OC).
-- Autenticación del chat (SSO corporativo) y autorización por rol: solo Compras puede aprobar creación de OC.
-- Ingesta real: Microsoft Graph para leer el buzón; PDF/Excel de cotizaciones con extracción (el LLM con visión o un OCR) y **validación cruzada** contra el parser.
-- Evaluación continua: los casos de `demo.ts` como pruebas de regresión en CI; un set de conversaciones de referencia para medir el comportamiento del agente al cambiar prompt o modelo.
-- Límites: rate limit por usuario, tope de iteraciones (ya existe) y presupuesto de tokens.
+| Decisión | Alternativa descartada | Por qué |
+|---|---|---|
+| Reglas RC1–RC10 **deterministas** en código; el modelo solo orquesta y explica | Que el modelo evalúe las reglas leyendo los maestros | Auditables, reproducibles y probables sin modelo (`demo.ts`); evita que el modelo "arregle" un monto. |
+| Las herramientas **releen fixtures** y recalculan el payload; `oc_crear` rechaza un payload que no coincida | Confiar en el `paquete`/`payload` que manda el modelo | Riesgo del PRD: el modelo podría alterar montos. Los argumentos se aceptan por contrato pero la fuente de verdad son los archivos. |
+| Confirmación por **mensaje del usuario** registrada en el servidor | Botón que ejecuta la herramienta directamente (versión inicial preparada antes de la prueba) | CA3 pide que el turno termine con pregunta y se proceda con el siguiente mensaje; el registro en servidor impide que el modelo se auto-confirme. |
+| OC por el **valor de la solicitud** (aprobado) aunque la cotización difiera; la diferencia queda como excepción RC5 | Emitir por el valor de la cotización | El aprobador aprobó el valor de la solicitud ("aprobado por 25 millones"); cambiarlo rompería RC3 sin nueva aprobación. |
+| Sesiones **en memoria** | Archivo o base de datos | El PRD lo permite; simplicidad. Un redeploy borra conversaciones (el chat lo informa claramente). |
+| Gemini tier gratuito con fallback de modelos y rotación de keys | Un solo modelo pago | Costo cero para la prueba y resiliencia ante 503/429; el adaptador permite cambiar a Claude sin tocar el ciclo. |
 
-## 10. Cómo ejecutar
+## 9. Supuestos
 
-```bash
-npm install
-cp .env.example .env    # poner ANTHROPIC_API_KEY
-npm run demo            # verificación determinista, sin LLM
-npm run dev             # http://localhost:3000
-```
+- `fecha_solicitud` y fechas de factura/aprobación se comparan por **día** (se ignora la hora y la zona).
+- RC2: "Aprobado" se busca como palabra completa, sin distinguir mayúsculas ("Aprobado desde comercial…" cuenta como aprobación; la autoridad la decide el maestro).
+- RC3 cuando el aprobador no pertenece al centro: además de RC2 se reporta si **ningún** aprobador del centro tiene tope suficiente (útil para la acción sugerida).
+- Unidad de la posición: `H` si la descripción habla de horas, `MES` solo si se compra por mes ("mensual", "por mes"); en otro caso `UN`. "Vigencia 12 meses" no implica unidad MES.
+- Una sola posición por OC (las solicitudes traen un ítem). La descripción se recorta a 40 caracteres y la trazabilidad lo indica.
+- La evidencia `sha256` se calcula sobre encabezados + cuerpo del correo de aprobación (sin la línea del hash).
+- Se generan evidencia y trazabilidad aunque luego el usuario no confirme (son artefactos de revisión, no la OC).
 
-Despliegue: Render → New Web Service → repo → Build `npm ci` · Start `npx tsx src/server.ts` · variable `ANTHROPIC_API_KEY` (o usar `render.yaml` / `Dockerfile`).
+## 10. Cobertura
+
+| HU | Estado | Notas / qué falta para producción |
+|---|---|---|
+| HU-1 Leer paquete | ✅ Hecho | Adjuntos ausentes → `null` + `faltantes`. Falta: leer `.xlsx`/PDF reales (P1, `oc_leer_excel` no implementada). |
+| HU-2 Validar | ✅ Hecho | RC1–RC10 con acción sugerida. Producción: maestros en vivo desde SAP. |
+| HU-3 Payload | ✅ Hecho | Zod del esquema 7.4 + `out/<caso>/trazabilidad.json`. |
+| HU-4 Evidencia | ✅ Hecho (P0 + P1) | `aprobacion.txt` + `aprobacion.pdf` con sha256. Producción: adjuntar a la OC en SAP (GOS). |
+| HU-5 Crear OC | ✅ Hecho | Secuencial desde 4500000001, idempotente, `out/control.csv` por intento. |
+| HU-6 Errores | ✅ Hecho | `{ ok:false, error }` legible; un caso malo no detiene el siguiente (demo con `sol-999`). |
+| Front / API / CA1–CA5 | ✅ Hecho | Tool calls visibles, confirmación resaltada, `/api/sessions/:id`, topes configurables. |
+| Bonus `modulo/` | ✅ Hecho | Ver `modulo/` (mismas piezas que usa la app). |
+
+**Para producción falta:** adaptador SAP real, SSO y roles (hoy: código de acceso + límites), persistencia de sesiones, maestros en vivo, lectura de adjuntos binarios, observabilidad (trazas por solicitud) y CI que ejecute `demo.ts`.
+
+## 11. Uso de IA
+
+- **Asistente usado:** Claude Code (modelo Claude Opus 5.5) como par de programación durante todo el desarrollo.
+- **Antes de la prueba** (con los PDF de instrucciones entregados previamente, sin PRD ni fixtures): se preparó una base propia del agente (ciclo del agente, adaptadores Gemini/Claude, chat, despliegue en Railway, protección con código de acceso). El historial de commits lo muestra.
+- **Durante las 2 horas** (desde el commit "Inicio de la prueba (16:00)"): con la IA se adaptó todo al PRD real: contrato de herramientas `oc_*`, reglas RC1–RC10, payload 7.4, trazabilidad, evidencia, control.csv, confirmación CA3, estructura `src/llm` / `src/sap` / `src/knowledge`, demo.ts, esta documentación y el módulo bonus.
+- **Qué se descartó de lo propuesto:** (1) la confirmación por botón que ejecutaba la herramienta directamente (no cumple CA3) → se cambió a confirmación por mensaje con registro en servidor; (2) 18 controles genéricos de la base preparada → reemplazados por exactamente RC1–RC10 del PRD; (3) detectar la unidad `MES` por la palabra "meses" (daba `MES` en las licencias de sol-001) → se restringió a compras mensuales; (4) confiar en el payload enviado por el modelo → se recalcula y se compara.
+- **Verificación humana:** cada resultado se contrastó con los fixtures (`demo.ts`) y con conversaciones reales contra Gemini.
+
+## 12. Riesgos de producción y mitigación
+
+| Riesgo | Mitigación |
+|---|---|
+| El modelo altera un monto o inventa un dato | Valores solo desde herramientas (CA2); `oc_crear` recalcula y rechaza payloads alterados; prompt lo prohíbe. |
+| El modelo se auto-confirma | Confirmación registrada en servidor solo desde mensajes del usuario. |
+| Prompt injection en correos/cotizaciones | Documentos tratados como datos; las decisiones las toman reglas en código, no el texto del documento. |
+| Abuso del link / gasto de la clave | Código de acceso, límite de mensajes por IP y global, tope de iteraciones y de tokens por sesión; la clave solo en variables del servidor. |
+| Conexión SAP no viable | Plan B (OC lista para pegar / carga masiva) — sección 6. |
+| Duplicados por reintentos | Idempotencia por `solicitud_id` en SAP y en tabla propia. |
+| Maestros desactualizados | En producción se consultan en SAP en tiempo real (`consultarProveedor`). |
+| Datos sensibles en un LLM de tier gratuito | Tier pago / Vertex AI o Claude con acuerdo empresarial; no enviar más datos de los necesarios. |
+| Sesiones en memoria se pierden en un redeploy | Persistir sesiones (Redis/Postgres); hoy el chat avisa y no ejecuta nada a medias. |
