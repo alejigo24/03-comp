@@ -1,0 +1,16 @@
+COTIZACIÓN No. TA-2026-0412
+Tecnología Andina S.A.S.
+NIT: 900.123.456-7
+Fecha: 2026-05-08
+Validez de la oferta: 30 días
+
+Cliente: Periferia IT Group S.A.S.
+
+ITEM | DESCRIPCIÓN | CANT | VALOR UNITARIO | VALOR TOTAL
+1 | Portátil Dell Latitude 5450 i7 16GB | 3 | $ 4.200.000 | $ 12.600.000
+
+Subtotal: $ 12.600.000
+IVA (19%): $ 2.394.000
+TOTAL: $ 14.994.000
+
+Condiciones de pago: 30 días

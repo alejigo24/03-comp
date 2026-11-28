@@ -1,0 +1,11 @@
+{
+  "aprobador": {
+    "nombre": "Laura Méndez",
+    "email": "laura.mendez@periferiaitgroup.com"
+  },
+  "fecha": "2026-05-12T11:02:00-05:00",
+  "decision": "APROBADO",
+  "monto_aprobado": 14994000,
+  "centro_costo": "CC-1010",
+  "comentario": "Aprobado, presupuesto Q2"
+}

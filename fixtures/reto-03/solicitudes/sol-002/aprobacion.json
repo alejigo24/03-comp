@@ -1,0 +1,11 @@
+{
+  "aprobador": {
+    "nombre": "Laura Méndez",
+    "email": "laura.mendez@periferiaitgroup.com"
+  },
+  "fecha": "2026-05-14T17:00:00-05:00",
+  "decision": "APROBADO",
+  "monto_aprobado": 36414000,
+  "centro_costo": "CC-1010",
+  "comentario": "OK"
+}

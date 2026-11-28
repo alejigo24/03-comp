@@ -1,0 +1,17 @@
+COTIZACIÓN No. SOB-7781
+Suministros de Oficina Bogotá Ltda.
+NIT: 830987654-1
+Fecha: 2026-05-19
+Validez de la oferta: 10 días
+
+Cliente: Periferia IT Group S.A.S.
+
+ITEM | DESCRIPCIÓN | CANT | VALOR UNITARIO | VALOR TOTAL
+1 | Resma papel carta | 100 | $ 18.000 | $ 1.800.000
+2 | Tóner impresora HP 58A | 10 | $ 285.000 | $ 2.850.000
+
+Subtotal: $ 4.650.000
+IVA (19%): $ 883.500
+TOTAL: $ 5.533.500
+
+Condiciones de pago: 15 días

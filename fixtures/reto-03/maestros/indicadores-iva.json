@@ -1,0 +1,5 @@
+[
+  { "codigo": "I0", "descripcion": "Exento / excluido", "tasa": 0 },
+  { "codigo": "I5", "descripcion": "IVA 5%", "tasa": 0.05 },
+  { "codigo": "I1", "descripcion": "IVA general 19%", "tasa": 0.19 }
+]

@@ -1,0 +1,25 @@
+{
+  "id": "sol-003",
+  "solicitante": {
+    "nombre": "Pedro Ruiz",
+    "email": "pedro.ruiz@periferiaitgroup.com"
+  },
+  "fecha_solicitud": "2026-05-18",
+  "centro_costo": "CC-1010",
+  "subarea": "Infraestructura",
+  "proveedor": {
+    "nit": "901555222-3",
+    "nombre": "Consultores Cloud Partners S.A.S."
+  },
+  "condicion_pago": "N30",
+  "indicador_iva": "I1",
+  "moneda": "COP",
+  "items": [
+    {
+      "descripcion": "Consultoría migración a nube (80 horas)",
+      "cantidad": 80,
+      "valor_unitario": 150000
+    }
+  ],
+  "justificacion": "Proyecto de migración"
+}

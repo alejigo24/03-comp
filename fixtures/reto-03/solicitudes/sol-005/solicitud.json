@@ -1,0 +1,25 @@
+{
+  "id": "sol-005",
+  "solicitante": {
+    "nombre": "Andrea Gómez",
+    "email": "andrea.gomez@periferiaitgroup.com"
+  },
+  "fecha_solicitud": "2026-05-25",
+  "centro_costo": "CC-2020",
+  "subarea": "Formación",
+  "proveedor": {
+    "nit": "860111333-9",
+    "nombre": "Capacitaciones Empresariales S.A."
+  },
+  "condicion_pago": "N45",
+  "indicador_iva": "I0",
+  "moneda": "COP",
+  "items": [
+    {
+      "descripcion": "Taller liderazgo ágil (25 personas)",
+      "cantidad": 1,
+      "valor_unitario": 8500000
+    }
+  ],
+  "justificacion": "Capacitación líderes realizada el 5 de mayo"
+}

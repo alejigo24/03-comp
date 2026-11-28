@@ -1,0 +1,10 @@
+{
+  "aprobador": {
+    "nombre": "Jorge Pardo",
+    "email": "jorge.pardo@periferiaitgroup.com"
+  },
+  "fecha": "2026-05-20T12:00:00-05:00",
+  "decision": "APROBADO",
+  "monto_aprobado": 4620000,
+  "centro_costo": "CC-3030"
+}

@@ -1,0 +1,30 @@
+{
+  "id": "sol-004",
+  "solicitante": {
+    "nombre": "Sofía Vargas",
+    "email": "sofia.vargas@periferiaitgroup.com"
+  },
+  "fecha_solicitud": "2026-05-20",
+  "centro_costo": "CC-3030",
+  "subarea": "Servicios Generales",
+  "proveedor": {
+    "nit": "830987654-1",
+    "nombre": "Suministros de Oficina Bogotá Ltda."
+  },
+  "condicion_pago": "N15",
+  "indicador_iva": "I5",
+  "moneda": "COP",
+  "items": [
+    {
+      "descripcion": "Resma papel carta",
+      "cantidad": 100,
+      "valor_unitario": 18000
+    },
+    {
+      "descripcion": "Tóner impresora HP 58A",
+      "cantidad": 10,
+      "valor_unitario": 260000
+    }
+  ],
+  "justificacion": "Abastecimiento trimestral"
+}

@@ -1,0 +1,16 @@
+COTIZACIÓN No. CCP-099
+Consultores Cloud Partners S.A.S.
+NIT: 901555222-3
+Fecha: 2026-05-15
+Validez de la oferta: 30 días
+
+Cliente: Periferia IT Group S.A.S.
+
+ITEM | DESCRIPCIÓN | CANT | VALOR UNITARIO | VALOR TOTAL
+1 | Consultoría migración a nube (80 horas) | 80 | $ 150.000 | $ 12.000.000
+
+Subtotal: $ 12.000.000
+IVA (19%): $ 2.280.000
+TOTAL: $ 14.280.000
+
+Condiciones de pago: 30 días

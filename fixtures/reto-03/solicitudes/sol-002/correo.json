@@ -1,0 +1,11 @@
+{
+  "de": "maria.lopez@periferiaitgroup.com",
+  "para": "compras@periferiaitgroup.com",
+  "asunto": "Compra licencias anuales",
+  "fecha": "2026-05-14T15:40:00-05:00",
+  "adjuntos": [
+    "solicitud.json",
+    "cotizacion.pdf",
+    "aprobacion.msg"
+  ]
+}

@@ -1,0 +1,5 @@
+[
+  { "codigo": "CC-1010", "nombre": "Tecnología", "subareas": ["Infraestructura", "Desarrollo", "Soporte"], "lider": { "nombre": "Laura Méndez", "email": "laura.mendez@periferiaitgroup.com" }, "tope_aprobacion": 20000000, "escalamiento": { "nombre": "Carlos Rojas", "email": "carlos.rojas@periferiaitgroup.com", "tope_aprobacion": 100000000 } },
+  { "codigo": "CC-2020", "nombre": "Talento Humano", "subareas": ["Selección", "Formación", "Bienestar"], "lider": { "nombre": "Andrea Gómez", "email": "andrea.gomez@periferiaitgroup.com" }, "tope_aprobacion": 10000000, "escalamiento": { "nombre": "Carlos Rojas", "email": "carlos.rojas@periferiaitgroup.com", "tope_aprobacion": 100000000 } },
+  { "codigo": "CC-3030", "nombre": "Administrativa", "subareas": ["Compras", "Servicios Generales"], "lider": { "nombre": "Jorge Pardo", "email": "jorge.pardo@periferiaitgroup.com" }, "tope_aprobacion": 5000000, "escalamiento": { "nombre": "Carlos Rojas", "email": "carlos.rojas@periferiaitgroup.com", "tope_aprobacion": 100000000 } }
+]

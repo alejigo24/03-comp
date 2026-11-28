@@ -1,0 +1,11 @@
+{
+  "de": "juan.perez@periferiaitgroup.com",
+  "para": "compras@periferiaitgroup.com",
+  "asunto": "Solicitud de compra - Portátiles equipo desarrollo",
+  "fecha": "2026-05-12T09:14:00-05:00",
+  "adjuntos": [
+    "solicitud.json",
+    "cotizacion.pdf",
+    "aprobacion.msg"
+  ]
+}

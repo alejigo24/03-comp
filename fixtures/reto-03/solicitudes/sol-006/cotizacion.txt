@@ -1,0 +1,16 @@
+COTIZACIÓN No. SOB-7802
+Suministros de Oficina Bogotá Ltda.
+NIT: 830987654-1
+Fecha: 2026-05-26
+Validez de la oferta: 10 días
+
+Cliente: Periferia IT Group S.A.S.
+
+ITEM | DESCRIPCIÓN | CANT | VALOR UNITARIO | VALOR TOTAL
+1 | Silla ergonómica ejecutiva | 6 | $ 650.000 | $ 3.900.000
+
+Subtotal: $ 3.900.000
+IVA (19%): $ 741.000
+TOTAL: $ 4.641.000
+
+Condiciones de pago: Contado

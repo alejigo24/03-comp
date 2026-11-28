@@ -1,0 +1,25 @@
+{
+  "id": "sol-006",
+  "solicitante": {
+    "nombre": "Camilo Torres",
+    "email": "camilo.torres@periferiaitgroup.com"
+  },
+  "fecha_solicitud": "2026-05-27",
+  "centro_costo": "CC-3030",
+  "subarea": "Bienestar",
+  "proveedor": {
+    "nit": "830987654-1",
+    "nombre": "Suministros de Oficina Bogotá Ltda."
+  },
+  "condicion_pago": "N00",
+  "indicador_iva": "I1",
+  "moneda": "COP",
+  "items": [
+    {
+      "descripcion": "Silla ergonómica ejecutiva",
+      "cantidad": 6,
+      "valor_unitario": 650000
+    }
+  ],
+  "justificacion": "Sillas para sala de trabajo"
+}

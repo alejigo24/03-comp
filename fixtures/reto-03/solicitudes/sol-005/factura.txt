@@ -1,0 +1,12 @@
+FACTURA ELECTRÓNICA DE VENTA No. FE-88213
+Capacitaciones Empresariales S.A.
+NIT: 860.111.333-9
+Fecha de expedición: 06/05/2026
+Fecha de vencimiento: 20/06/2026
+Adquiriente: Periferia IT Group S.A.S.
+
+Descripción: Taller liderazgo ágil (25 personas) - realizado 05/05/2026
+Subtotal: $ 8.500.000
+IVA (0%): $ 0
+TOTAL A PAGAR: $ 8.500.000
+CUFE: 3f9a1c7e5b

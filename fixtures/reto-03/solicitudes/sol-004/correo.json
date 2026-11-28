@@ -1,0 +1,11 @@
+{
+  "de": "sofia.vargas@periferiaitgroup.com",
+  "para": "compras@periferiaitgroup.com",
+  "asunto": "Papelería y suministros",
+  "fecha": "2026-05-20T10:30:00-05:00",
+  "adjuntos": [
+    "solicitud.json",
+    "cotizacion.pdf",
+    "aprobacion.msg"
+  ]
+}
