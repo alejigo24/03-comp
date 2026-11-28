@@ -184,6 +184,7 @@ Supuestos por solicitud procesada en chat: ~4 llamadas al modelo, ~6.000 tokens 
 
 ## 9. Consideraciones de producción
 
+- **Protección del despliegue público:** las keys solo viven en variables del servidor (nunca llegan al navegador ni al repositorio). Para que un tercero no agote la cuota usando el chat: límite de mensajes por IP y global por hora (`RATE_LIMIT_PER_HOUR`, `RATE_LIMIT_GLOBAL_PER_HOUR`), límite de sesiones nuevas, mensajes de máximo 4.000 caracteres y código de acceso opcional (`ACCESS_CODE`) que entrega una cookie HttpOnly firmada con HMAC y también protege los archivos de `/out`. Implementado en `src/core/guard.ts`.
 - Persistir sesiones y pendientes (Redis/Postgres) en lugar de memoria; hoy un reinicio pierde la conversación (no las OC).
 - Autenticación del chat (SSO corporativo) y autorización por rol: solo Compras puede aprobar creación de OC.
 - Ingesta real: Microsoft Graph para leer el buzón; PDF/Excel de cotizaciones con extracción (el LLM con visión o un OCR) y **validación cruzada** contra el parser.

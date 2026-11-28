@@ -52,6 +52,13 @@
   .chips button { font-size: 12px; padding: 4px 10px; border-radius: 999px; }
   .empty { text-align: center; color: var(--muted); margin-top: 12vh; }
   a { color: var(--brand); }
+  .gate { position: fixed; inset: 0; background: rgba(29,35,32,.55); display: none; place-items: center; z-index: 10; }
+  .gate.show { display: grid; }
+  .gate form { background: var(--panel); border-radius: 14px; padding: 22px; width: min(360px, 92vw); display: flex; flex-direction: column; gap: 10px; box-shadow: 0 10px 40px rgba(0,0,0,.25); }
+  .gate h2 { margin: 0; font-size: 16px; }
+  .gate p { margin: 0; color: var(--muted); font-size: 13px; }
+  .gate input { padding: 9px 11px; border: 1px solid var(--line); border-radius: 8px; font: inherit; }
+  .gate .msg-err { color: var(--err); font-size: 13px; min-height: 1em; }
 </style>
 </head>
 <body>
@@ -74,6 +81,15 @@
     <button class="primary" id="send">Enviar</button>
   </form>
 </footer>
+<div class="gate" id="gate">
+  <form id="gateForm">
+    <h2>Código de acceso</h2>
+    <p>Esta demo está protegida para cuidar la cuota del modelo. Ingresa el código que recibiste.</p>
+    <input id="gateCode" type="password" autocomplete="off" placeholder="Código" required />
+    <div class="msg-err" id="gateErr"></div>
+    <button class="primary" id="gateBtn">Entrar</button>
+  </form>
+</div>
 <script>
 const $ = (id) => document.getElementById(id);
 let sessionId = null, busy = false;
@@ -140,6 +156,7 @@ async function call(path, body) {
   try {
     const r = await fetch(path, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(body) });
     const j = await r.json(); t.remove();
+    if (r.status === 401 && j.accessRequired) { busy = false; $("send").disabled = false; await askAccess(); return call(path, body); }
     if (j.error) render([{ type: "error", message: j.error }]); else render(j.events);
   } catch (err) { t.remove(); render([{ type: "error", message: String(err) }]); }
   busy = false; $("send").disabled = false; $("input").focus();
@@ -157,8 +174,26 @@ async function send(text) {
   add(div("msg user", esc(text))); $("input").value = "";
   await call("/api/chat", { sessionId, message: text });
 }
+// Muestra la pantalla de código y espera a que el servidor lo acepte (cookie HttpOnly).
+function askAccess() {
+  return new Promise((resolve) => {
+    $("gate").classList.add("show"); $("gateErr").textContent = ""; $("gateCode").value = ""; $("gateCode").focus();
+    $("gateForm").onsubmit = async (e) => {
+      e.preventDefault(); $("gateBtn").disabled = true;
+      try {
+        const r = await fetch("/api/access", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ code: $("gateCode").value }) });
+        const j = await r.json();
+        if (r.ok) { $("gate").classList.remove("show"); resolve(); } else { $("gateErr").textContent = j.error || "No se pudo validar."; }
+      } catch (err) { $("gateErr").textContent = String(err); }
+      $("gateBtn").disabled = false;
+    };
+  });
+}
 async function newSession() {
-  const s = await (await fetch("/api/session", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ provider: $("provider").value || undefined }) })).json();
+  const r = await fetch("/api/session", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ provider: $("provider").value || undefined }) });
+  const s = await r.json();
+  if (r.status === 401 && s.accessRequired) { await askAccess(); return newSession(); }
+  if (s.error) { render([{ type: "error", message: s.error }]); return; }
   sessionId = s.sessionId; $("model").textContent = s.model;
   $("thread").innerHTML = '<div class="empty" id="empty">Escribe una instrucción o usa una sugerencia.</div>';
   $("cost").textContent = "$0.0000";
@@ -176,6 +211,7 @@ $("reset").onclick = newSession;
   }
   $("provider").onchange = newSession;
   for (const s of m.suggestions || []) { const b = document.createElement("button"); b.textContent = s; b.onclick = () => send(s); $("chips").appendChild(b); }
+  if (m.access?.required && !m.access.authorized) await askAccess();
   await newSession();
 })();
 </script>

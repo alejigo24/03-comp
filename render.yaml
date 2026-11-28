@@ -16,3 +16,7 @@ services:
         sync: false
       - key: FECHA_REFERENCIA
         value: "2026-05-30"
+      - key: ACCESS_CODE
+        sync: false
+      - key: RATE_LIMIT_PER_HOUR
+        value: "30"
