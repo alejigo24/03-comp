@@ -5,7 +5,7 @@ Agente conversacional que lee el paquete de una solicitud de compra, lo valida c
 ## Link de prueba
 
 - **URL:** https://03-comp-production.up.railway.app
-- **Código de acceso:** `<<CODIGO_DE_ACCESO>>`
+- **Código de acceso:** `P3did0-7342-Norte`
 - Prompt sugerido (sesión nueva): `Procesa la solicitud "sol-004". Muéstrame la OC como quedaría en SAP, qué validaciones pasó y cuáles no, y no la crees hasta que yo lo confirme.` y luego `confirmo`.
 
 ## Levantar en local (un comando)
