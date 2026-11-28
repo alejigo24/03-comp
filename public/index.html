@@ -132,21 +132,24 @@ function render(events) {
     } else if (e.type === "tool_result") {
       const d = toolCards[e.id] || add(Object.assign(document.createElement("details"), { className: "tool", innerHTML: `<summary>🔧 <span class="name">${esc(e.name)}</span><span class="pill st"></span></summary>` }));
       d.classList.add(e.ok ? "ok" : "fail");
-      d.querySelector(".st").textContent = e.ok ? "ok" : "error / rechazada";
+      const needs = !e.ok && e.output && e.output.requiere_confirmacion;
+      d.querySelector(".st").textContent = e.ok ? "ok" : needs ? "requiere confirmación" : "error";
       d.insertAdjacentHTML("beforeend", `<pre>${esc(typeof e.output === "string" ? e.output : JSON.stringify(e.output, null, 2))}</pre>`);
     } else if (e.type === "confirmation_required") {
-      const c = add(div("confirm", `<h3>✋ Confirmación humana requerida · <code>${esc(e.name)}</code></h3>
-        <div>${md(e.summary)}</div>
-        <details><summary style="cursor:pointer;font-size:13px">Ver parámetros</summary><pre style="font-size:12px">${esc(JSON.stringify(e.input, null, 2))}</pre></details>
-        <div class="actions"><input placeholder="Comentario (opcional)"/><button class="primary">Aprobar</button><button class="danger">Rechazar</button></div>`));
-      c.dataset.pending = "1";
+      const c = add(div("confirm", `<h3>✋ Confirmación humana requerida · ${esc(e.caso || e.name)}</h3>
+        <div>${md(e.summary.split("
+").map((x) => "- " + x).join("
+"))}</div>
+        <p style="font-size:13px;margin:6px 0 0">La OC no se crea hasta que respondas. Tu respuesta se envía como mensaje al agente.</p>
+        <div class="actions"><input placeholder="Comentario (opcional)"/><button class="primary">Confirmo</button><button class="danger">No confirmo</button></div>`));
+      c.dataset.pending = "1"; c.dataset.caso = e.caso || "";
     }
   }
   const pend = [...document.querySelectorAll('.confirm[data-pending="1"]')];
   pend.forEach((c) => {
     const [ok, no] = c.querySelectorAll("button");
-    ok.onclick = () => decide(true, c.querySelector("input").value);
-    no.onclick = () => decide(false, c.querySelector("input").value);
+    ok.onclick = () => decide(c, true);
+    no.onclick = () => decide(c, false);
   });
 }
 
@@ -161,13 +164,16 @@ async function call(path, body) {
   } catch (err) { t.remove(); render([{ type: "error", message: String(err) }]); }
   busy = false; $("send").disabled = false; $("input").focus();
 }
-async function decide(approved, comment) {
+// CA3: la confirmación viaja como mensaje del usuario; el servidor la registra y solo entonces oc_crear acepta confirmado=true.
+async function decide(card, approved) {
+  const comment = card.querySelector("input").value.trim();
   document.querySelectorAll('.confirm[data-pending="1"]').forEach((c) => {
     c.dataset.pending = "0"; c.classList.add("resolved");
     c.querySelectorAll("button,input").forEach((b) => (b.disabled = true));
-    c.querySelector("h3").insertAdjacentText("beforeend", approved ? " → APROBADA" : " → RECHAZADA");
+    c.querySelector("h3").insertAdjacentText("beforeend", approved ? " → CONFIRMADA" : " → NO CONFIRMADA");
   });
-  await call("/api/confirm", { sessionId, approved, comment: comment || undefined });
+  const caso = card.dataset.caso ? ` de ${card.dataset.caso}` : "";
+  await send((approved ? `Confirmo, crea la OC${caso}.` : `No confirmo la OC${caso}.`) + (comment ? ` ${comment}` : ""));
 }
 async function send(text) {
   if (busy || !text.trim()) return;

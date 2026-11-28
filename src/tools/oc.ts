@@ -47,7 +47,10 @@ export const validar = tool({
   args: { caso, paquete: paqueteOpcional },
   async execute({ caso: c }, ctx) {
     const r = evaluar(ctx.directory, c);
-    return r.ok ? okJson(r.validacion) : errJson(r.error);
+    if (!r.ok) return errJson(r.error);
+    // Si hay confirmaciones, el caso queda pendiente: el próximo "confirmo" del usuario lo habilita.
+    if (r.validacion.apta && r.validacion.confirmaciones.length) marcarPendiente(ctx.sessionId, resolverCaso(c));
+    return okJson(r.validacion);
   },
 });
 
@@ -59,6 +62,7 @@ export const construir_payload = tool({
     if (!r.ok) return errJson(r.error);
     if (!r.validacion.apta) return errJson(`El caso tiene bloqueos (${codigos(r.validacion.bloqueos).join(", ")}): no se construye la OC.`, { bloqueos: r.validacion.bloqueos });
     const id = resolverCaso(c);
+    if (r.validacion.confirmaciones.length) marcarPendiente(ctx.sessionId, id);
     const out = armarPayload(ctx.directory, id, r.paquete, r.validacion.derivados, r.validacion.confirmaciones, null);
     return out.ok ? okJson({ ...out.data, confirmaciones_pendientes: r.validacion.confirmaciones }) : errJson(out.error);
   },

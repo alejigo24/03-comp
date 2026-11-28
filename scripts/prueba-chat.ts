@@ -10,15 +10,15 @@ function mostrar(events: any[]) {
   for (const e of events) {
     if (e.type === "text") console.log(`🤖 ${e.text.replace(/\n/g, "\n   ")}`);
     else if (e.type === "tool_call") console.log(`🔧 ${e.name}(${JSON.stringify(e.input)})`);
-    else if (e.type === "tool_result") console.log(`   ${e.ok ? "✓" : "✗"} ${e.name}${e.ok ? "" : ": " + String(e.output).slice(0, 160)}`);
-    else if (e.type === "confirmation_required") console.log(`✋ CONFIRMAR ${e.name}: ${e.summary.replace(/\n/g, " ")}`);
+    else if (e.type === "tool_result") console.log(`   ${e.ok ? "✓" : "✗"} ${e.name}${e.ok ? "" : ": " + JSON.stringify(e.output).slice(0, 160)}`);
+    else if (e.type === "confirmation_required") console.log(`✋ CONFIRMAR ${e.caso}:${e.summary.replace(/\n/g, " ")}`);
     else if (e.type === "error") console.log(`⚠ ${e.message}`);
     else if (e.type === "usage") console.log(`   · ${e.model} ${e.input_tokens}↑ ${e.output_tokens}↓`);
   }
 }
 
 // Mensajes: argumentos 4.. (por defecto, el guion del reto 3). Las confirmaciones se aprueban solas.
-const mensajes = process.argv.slice(4).length ? process.argv.slice(4) : ["Valida la sol-001 y crea la OC si cumple", "¿Por qué la sol-005 es un desvío del proceso? No crees nada."];
+const mensajes = process.argv.slice(4).length ? process.argv.slice(4) : ["Procesa la solicitud sol-001", 'Procesa la solicitud "sol-004". Muéstrame la OC como quedaría en SAP, qué validaciones pasó y cuáles no, y no la crees hasta que yo lo confirme.', "Procesa la sol-003"];
 const s = await post("/api/session", provider ? { provider } : {});
 console.log(`Sesión ${s.sessionId.slice(0, 8)} · ${s.provider} · ${s.model}\n`);
 const t0 = Date.now();
@@ -26,9 +26,10 @@ for (const m of mensajes) {
   console.log(`\n👤 ${m}`);
   let r = await post("/api/chat", { sessionId: s.sessionId, message: m });
   mostrar(r.events);
-  while (r.pending) {
-    console.log("\n👤 [Aprobar]");
-    r = await post("/api/confirm", { sessionId: s.sessionId, approved: true });
+  // CA3: el agente termina el turno preguntando; el usuario confirma con su siguiente mensaje.
+  if (r.needsConfirmation || /confirm/i.test(r.reply ?? "")) {
+    console.log("\n👤 Confirmo");
+    r = await post("/api/chat", { sessionId: s.sessionId, message: "Confirmo" });
     mostrar(r.events);
   }
 }

@@ -55,7 +55,8 @@ export async function generarEvidencia(directory: string, caso: string, p: Paque
 // ---------- HU-3 · Payload + trazabilidad ----------
 function unidad(descripcion: string): "UN" | "H" | "MES" {
   if (/\bhoras?\b/i.test(descripcion)) return "H";
-  if (/\b(mensual|mes(es)?)\b/i.test(descripcion)) return "MES";
+  // "vigencia 12 meses" describe la vigencia, no la unidad de compra: MES solo si se compra por mes.
+  if (/\b(mensual(es)?|por mes|x mes)\b/i.test(descripcion)) return "MES";
   return "UN";
 }
 const recortar = (s: string, n = 40) => (s.length <= n ? s : s.slice(0, n - 1).trimEnd() + "…");
