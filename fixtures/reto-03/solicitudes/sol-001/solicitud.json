@@ -1,25 +1,16 @@
 {
-  "id": "sol-001",
-  "solicitante": {
-    "nombre": "Juan Pérez",
-    "email": "juan.perez@periferiaitgroup.com"
-  },
-  "fecha_solicitud": "2026-05-12",
+  "solicitud_id": "SOL-2026-001",
+  "solicitante": "Juan Camargo",
+  "proveedor_nombre": "TecnoSuministros S.A.S.",
+  "proveedor_nit": "900555111",
+  "descripcion": "Renovación licencias antivirus corporativo 120 puestos, vigencia 12 meses",
   "centro_costo": "CC-1010",
-  "subarea": "Desarrollo",
-  "proveedor": {
-    "nit": "900123456-7",
-    "nombre": "Tecnología Andina S.A.S."
-  },
-  "condicion_pago": "N30",
-  "indicador_iva": "I1",
+  "subarea": "Infraestructura",
+  "cantidad": 120,
+  "valor_unitario": 95000,
+  "valor_total": 11400000,
   "moneda": "COP",
-  "items": [
-    {
-      "descripcion": "Portátil Dell Latitude 5450 i7 16GB",
-      "cantidad": 3,
-      "valor_unitario": 4200000
-    }
-  ],
-  "justificacion": "Renovación de equipos para nuevos desarrolladores"
+  "indicador_iva": "C1",
+  "condiciones_pago": "Z030",
+  "fecha_solicitud": "2026-08-20"
 }

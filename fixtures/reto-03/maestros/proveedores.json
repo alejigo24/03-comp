@@ -1,7 +1,42 @@
 [
-  { "nit": "900123456-7", "razon_social": "Tecnología Andina S.A.S.", "estado": "ACTIVO", "pais": "CO", "email": "ventas@tecandina.co", "defaults": { "condicion_pago": "N30", "indicador_iva": "I1", "moneda": "COP" } },
-  { "nit": "830987654-1", "razon_social": "Suministros de Oficina Bogotá Ltda.", "estado": "ACTIVO", "pais": "CO", "email": "comercial@sumoficina.co", "defaults": { "condicion_pago": "N15", "indicador_iva": "I1", "moneda": "COP" } },
-  { "nit": "901555222-3", "razon_social": "Consultores Cloud Partners S.A.S.", "estado": "BLOQUEADO", "motivo_estado": "Documentación tributaria vencida", "pais": "CO", "email": "info@cloudpartners.co", "defaults": { "condicion_pago": "N30", "indicador_iva": "I1", "moneda": "COP" } },
-  { "nit": "860111333-9", "razon_social": "Capacitaciones Empresariales S.A.", "estado": "ACTIVO", "pais": "CO", "email": "facturacion@capemp.co", "defaults": { "condicion_pago": "N45", "indicador_iva": "I0", "moneda": "COP" } },
-  { "nit": "900777888-2", "razon_social": "Licencias y Software S.A.S.", "estado": "ACTIVO", "pais": "CO", "email": "ventas@licsoft.co", "defaults": { "condicion_pago": "N30", "indicador_iva": "I1", "moneda": "COP" } }
+  {
+    "codigo_sap": "100234",
+    "nit": "900555111",
+    "nombre": "TecnoSuministros S.A.S.",
+    "condiciones_pago_default": "Z030",
+    "indicador_iva_default": "C1",
+    "activo": true
+  },
+  {
+    "codigo_sap": "100310",
+    "nit": "901222333",
+    "nombre": "Cloud Andina S.A.S.",
+    "condiciones_pago_default": "Z000",
+    "indicador_iva_default": "C1",
+    "activo": true
+  },
+  {
+    "codigo_sap": "100118",
+    "nit": "800444555",
+    "nombre": "Papelería Central Ltda.",
+    "condiciones_pago_default": "Z015",
+    "indicador_iva_default": "C1",
+    "activo": true
+  },
+  {
+    "codigo_sap": "100150",
+    "nit": "830111222",
+    "nombre": "Mobiliario Andino S.A.",
+    "condiciones_pago_default": "Z030",
+    "indicador_iva_default": "C1",
+    "activo": true
+  },
+  {
+    "codigo_sap": "100402",
+    "nit": "901777888",
+    "nombre": "Consultores Ágiles S.A.S.",
+    "condiciones_pago_default": "Z030",
+    "indicador_iva_default": "C1",
+    "activo": false
+  }
 ]

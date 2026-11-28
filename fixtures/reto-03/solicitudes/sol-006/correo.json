@@ -1,11 +1,14 @@
 {
-  "de": "camilo.torres@gmail.com",
-  "para": "compras@periferiaitgroup.com",
-  "asunto": "Fwd: compra sillas ergonómicas",
-  "fecha": "2026-05-27T07:50:00-05:00",
+  "id": "sol-006-correo",
+  "de": "andrés.beltrán@periferia-ficticia.com",
+  "para": "compras@periferia-ficticia.com",
+  "asunto": "Solicitud de orden de compra SOL-006 - Diademas con micrófono para la mesa de s",
+  "fecha": "2026-08-29T09:00:00-05:00",
+  "cuerpo": "Hola Camila,\n\nAdjunto la solicitud de compra, la cotización del proveedor y el correo de aprobación de mi líder. Quedo atento a la orden de compra.\n\nGracias,\nAndrés Beltrán",
   "adjuntos": [
-    "solicitud.json",
+    "solicitud.xlsx",
     "cotizacion.pdf",
-    "aprobacion.msg"
-  ]
+    "aprobacion.eml"
+  ],
+  "nota_fixture": "Los adjuntos binarios se entregan normalizados: solicitud.xlsx → solicitud.json, cotizacion.pdf → cotizacion.txt, aprobacion.eml → aprobacion.json, factura.pdf → factura.txt"
 }

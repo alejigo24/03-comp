@@ -1,30 +1,16 @@
 {
-  "id": "sol-002",
-  "solicitante": {
-    "nombre": "María López",
-    "email": "maria.lopez@periferiaitgroup.com"
-  },
-  "fecha_solicitud": "2026-05-14",
+  "solicitud_id": "SOL-2026-002",
+  "solicitante": "Sofía Herrera",
+  "proveedor_nombre": "Soluciones Digitales del Norte S.A.S.",
+  "proveedor_nit": "901999000",
+  "descripcion": "Licencia anual herramienta de pruebas automatizadas, 5 usuarios",
   "centro_costo": "CC-1010",
-  "subarea": "Infraestructura",
-  "proveedor": {
-    "nit": "900777888-2",
-    "nombre": "Licencias y Software S.A.S."
-  },
-  "condicion_pago": "N30",
-  "indicador_iva": "I1",
+  "subarea": "Desarrollo",
+  "cantidad": 5,
+  "valor_unitario": 1700000,
+  "valor_total": 8500000,
   "moneda": "COP",
-  "items": [
-    {
-      "descripcion": "Licencia anual suite ofimática",
-      "cantidad": 120,
-      "valor_unitario": 210000
-    },
-    {
-      "descripcion": "Licencia anual antivirus corporativo",
-      "cantidad": 120,
-      "valor_unitario": 45000
-    }
-  ],
-  "justificacion": "Renovación anual de licenciamiento"
+  "indicador_iva": "C1",
+  "condiciones_pago": "Z030",
+  "fecha_solicitud": "2026-08-22"
 }

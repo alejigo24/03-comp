@@ -1,17 +1,15 @@
-COTIZACIÓN No. LS-5531
-Licencias y Software S.A.S.
-NIT: 900777888-2
-Fecha: 2026-05-10
+COTIZACIÓN SDN-0093
+Fecha: 2026-08-21
+Proveedor: Soluciones Digitales del Norte S.A.S.
+NIT: 901.999.000-5
+Cliente: Periferia IT Group S.A.S. - NIT 900.123.456-7
+
+ÍTEMS
+1. Licencia anual pruebas automatizadas, por usuario | Cantidad: 5 | Precio unitario (IVA incl.): COP 1.700.000 | Subtotal: COP 8.500.000
+
+Base gravable: COP 7.142.857
+IVA 19%: COP 1.357.143
+TOTAL (IVA incluido): COP 8.500.000
+
 Validez de la oferta: 15 días
-
-Cliente: Periferia IT Group S.A.S.
-
-ITEM | DESCRIPCIÓN | CANT | VALOR UNITARIO | VALOR TOTAL
-1 | Licencia anual suite ofimática | 120 | $ 210.000 | $ 25.200.000
-2 | Licencia anual antivirus corporativo | 120 | $ 45.000 | $ 5.400.000
-
-Subtotal: $ 30.600.000
-IVA (19%): $ 5.814.000
-TOTAL: $ 36.414.000
-
-Condiciones de pago: Neto 30 días
+Condiciones de pago: según acuerdo comercial vigente.

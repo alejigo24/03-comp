@@ -1,7 +1,22 @@
 [
-  { "codigo": "N00", "dias": 0, "descripcion": "Contado" },
-  { "codigo": "N15", "dias": 15, "descripcion": "Neto 15 días" },
-  { "codigo": "N30", "dias": 30, "descripcion": "Neto 30 días" },
-  { "codigo": "N45", "dias": 45, "descripcion": "Neto 45 días" },
-  { "codigo": "N60", "dias": 60, "descripcion": "Neto 60 días" }
+  {
+    "codigo": "Z000",
+    "descripcion": "Pago inmediato",
+    "dias": 0
+  },
+  {
+    "codigo": "Z015",
+    "descripcion": "15 días fecha factura",
+    "dias": 15
+  },
+  {
+    "codigo": "Z030",
+    "descripcion": "30 días fecha factura",
+    "dias": 30
+  },
+  {
+    "codigo": "Z060",
+    "descripcion": "60 días fecha factura",
+    "dias": 60
+  }
 ]

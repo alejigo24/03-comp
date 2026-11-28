@@ -1,10 +1,10 @@
 {
-  "aprobador": {
-    "nombre": "Laura Méndez",
-    "email": "laura.mendez@periferiaitgroup.com"
-  },
-  "fecha": "2026-05-18T10:00:00-05:00",
-  "decision": "APROBADO",
-  "monto_aprobado": 14280000,
-  "centro_costo": "CC-1010"
+  "de": "fvargas@periferia-ficticia.com",
+  "para": "pedro.ayala@periferia-ficticia.com",
+  "cc": [
+    "compras@periferia-ficticia.com"
+  ],
+  "fecha": "2026-08-25T09:10:00-05:00",
+  "asunto": "RE: Solicitud de orden de compra SOL-003",
+  "cuerpo": "Aprobado desde comercial, es para el equipo de preventa que se muda a la nueva sede.\n\nFelipe Vargas"
 }

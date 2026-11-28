@@ -1,11 +1,10 @@
 {
-  "aprobador": {
-    "nombre": "Carlos Rojas",
-    "email": "carlos.rojas@periferiaitgroup.com"
-  },
-  "fecha": "2026-05-25T18:00:00-05:00",
-  "decision": "APROBADO",
-  "monto_aprobado": 8500000,
-  "centro_costo": "CC-2020",
-  "comentario": "Aprobado para legalizar"
+  "de": "rtorres@periferia-ficticia.com",
+  "para": "camila.ortiz@periferia-ficticia.com",
+  "cc": [
+    "compras@periferia-ficticia.com"
+  ],
+  "fecha": "2026-08-28T08:20:00-05:00",
+  "asunto": "RE: Solicitud de orden de compra SOL-005",
+  "cuerpo": "Aprobado. Ya llegó la factura, por favor crear la OC para poder radicarla.\n\nRocío Torres"
 }

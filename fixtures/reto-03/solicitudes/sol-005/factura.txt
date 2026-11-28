@@ -1,12 +1,11 @@
-FACTURA ELECTRÓNICA DE VENTA No. FE-88213
-Capacitaciones Empresariales S.A.
-NIT: 860.111.333-9
-Fecha de expedición: 06/05/2026
-Fecha de vencimiento: 20/06/2026
-Adquiriente: Periferia IT Group S.A.S.
+FACTURA ELECTRÓNICA DE VENTA No. FC-88231
+Fecha de emisión: 2026-08-10
+Vendedor: Papelería Central Ltda. - NIT 800.444.555-3
+Adquiriente: Periferia IT Group S.A.S. - NIT 900.123.456-7
 
-Descripción: Taller liderazgo ágil (25 personas) - realizado 05/05/2026
-Subtotal: $ 8.500.000
-IVA (0%): $ 0
-TOTAL A PAGAR: $ 8.500.000
-CUFE: 3f9a1c7e5b
+Descripción: Paquete trimestral papelería y tóner
+Base gravable: COP 2.689.076
+IVA 19%: COP 510.924
+TOTAL: COP 3.200.000
+
+Forma de pago: crédito 15 días.

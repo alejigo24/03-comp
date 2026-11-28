@@ -1,10 +1,10 @@
 {
-  "aprobador": {
-    "nombre": "Jorge Pardo",
-    "email": "jorge.pardo@periferiaitgroup.com"
-  },
-  "fecha": "2026-05-20T12:00:00-05:00",
-  "decision": "APROBADO",
-  "monto_aprobado": 4620000,
-  "centro_costo": "CC-3030"
+  "de": "dgarcia@periferia-ficticia.com",
+  "para": "natalia.ríos@periferia-ficticia.com",
+  "cc": [
+    "compras@periferia-ficticia.com"
+  ],
+  "fecha": "2026-08-26T18:45:00-05:00",
+  "asunto": "RE: Solicitud de orden de compra SOL-004",
+  "cuerpo": "Aprobado por 25 millones según la solicitud.\n\nDiego García\nDirector de Tecnología"
 }

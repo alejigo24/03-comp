@@ -1,11 +1,10 @@
 {
-  "aprobador": {
-    "nombre": "Sofía Vargas",
-    "email": "sofia.vargas@periferiaitgroup.com"
-  },
-  "fecha": "2026-05-27T09:00:00-05:00",
-  "decision": "APROBADO",
-  "monto_aprobado": 4641000,
-  "centro_costo": "CC-3030",
-  "comentario": "Dale"
+  "de": "mlopez@periferia-ficticia.com",
+  "para": "andrés.beltrán@periferia-ficticia.com",
+  "cc": [
+    "compras@periferia-ficticia.com"
+  ],
+  "fecha": "2026-08-29T12:00:00-05:00",
+  "asunto": "RE: Solicitud de orden de compra SOL-006",
+  "cuerpo": "Aprobado.\n\nMariana López"
 }
