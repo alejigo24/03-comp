@@ -2,8 +2,8 @@
 
 > Agente conversacional en TypeScript (Node 20+) que lee solicitudes de compra recibidas por correo, aplica una matriz de controles determinista y crea órdenes de compra en un SAP simulado, siempre con confirmación humana antes de escribir.
 
-- **URL pública:** `<<pegar URL de Railway>>`
-- **Repositorio:** `<<pegar URL de GitHub>>`
+- **URL pública:** https://03-comp-production.up.railway.app (código de acceso: se entrega a los evaluadores)
+- **Repositorio:** https://github.com/alejigo24/03-comp (privado; acceso para evaluadores bajo solicitud)
 - **Verificación sin LLM:** `npm run demo`
 
 ---
