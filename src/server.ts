@@ -11,7 +11,8 @@ import { guardConfig, isAuthorized, login, rateLimitLogin, rateLimitMessages, ra
 const agent = new Agent({ promptPath: "agent/prompt.md", tools });
 const app = new Hono();
 
-app.get("/api/health", (c) => c.json({ ok: true, ...agent.info() }));
+const STARTED_AT = new Date().toISOString();
+app.get("/api/health", (c) => c.json({ ok: true, startedAt: STARTED_AT, uptimeSec: Math.round(process.uptime()), ...agent.info() }));
 app.get("/api/meta", (c) => {
   const g = guardConfig();
   return c.json({

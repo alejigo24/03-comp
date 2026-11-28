@@ -55,10 +55,15 @@ export class Agent {
     return s;
   }
 
+  /** Las sesiones viven en memoria: un reinicio o redespliegue del servidor las borra. */
+  private lost(id: string) { return !this.sessions.has(id); }
+  static readonly LOST = "Esta conversación ya no existe en el servidor (se reinició o se volvió a desplegar). Pulsa «Nueva» y repite la solicitud; no se ejecutó ninguna acción.";
+
   hasPending(id: string) { return !!this.sessions.get(id)?.pending; }
 
   /** Mensaje del usuario → corre el ciclo hasta terminar o hasta necesitar confirmación humana. */
   async chat(sessionId: string, text: string): Promise<AgentEvent[]> {
+    if (this.lost(sessionId)) return [{ type: "error", message: Agent.LOST }];
     const s = this.get(sessionId);
     if (s.pending) return [{ type: "error", message: "Hay una acción pendiente de confirmación. Apruébala o recházala primero." }];
     if (!availableProviders().includes(s.provider)) {
@@ -75,6 +80,7 @@ export class Agent {
 
   /** Decisión humana sobre las herramientas pausadas. */
   async confirm(sessionId: string, approved: boolean, comment?: string): Promise<AgentEvent[]> {
+    if (this.lost(sessionId)) return [{ type: "error", message: Agent.LOST }];
     const s = this.get(sessionId);
     const pend = s.pending;
     if (!pend) return [{ type: "error", message: "No hay acciones pendientes." }];
