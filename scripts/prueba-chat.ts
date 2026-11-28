@@ -6,12 +6,13 @@ const URL_BASE = process.argv[2] ?? "http://localhost:3000";
 const provider = process.argv[3];
 const post = async (p: string, b: unknown) => (await fetch(URL_BASE + p, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(b) })).json();
 
-function mostrar(events: any[]) {
+type Evento = { type: string; text?: string; name?: string; input?: unknown; ok?: boolean; output?: unknown; caso?: string; summary?: string; message?: string; model?: string; input_tokens?: number; output_tokens?: number };
+function mostrar(events: Evento[] = []) {
   for (const e of events) {
-    if (e.type === "text") console.log(`🤖 ${e.text.replace(/\n/g, "\n   ")}`);
+    if (e.type === "text") console.log(`🤖 ${(e.text ?? "").replace(/\n/g, "\n   ")}`);
     else if (e.type === "tool_call") console.log(`🔧 ${e.name}(${JSON.stringify(e.input)})`);
     else if (e.type === "tool_result") console.log(`   ${e.ok ? "✓" : "✗"} ${e.name}${e.ok ? "" : ": " + JSON.stringify(e.output).slice(0, 160)}`);
-    else if (e.type === "confirmation_required") console.log(`✋ CONFIRMAR ${e.caso}:${e.summary.replace(/\n/g, " ")}`);
+    else if (e.type === "confirmation_required") console.log(`✋ CONFIRMAR ${e.caso}:${(e.summary ?? "").replace(/\n/g, " ")}`);
     else if (e.type === "error") console.log(`⚠ ${e.message}`);
     else if (e.type === "usage") console.log(`   · ${e.model} ${e.input_tokens}↑ ${e.output_tokens}↓`);
   }

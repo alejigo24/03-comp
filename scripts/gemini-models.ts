@@ -23,7 +23,8 @@ for (const [i, apiKey] of keys.entries()) {
   try {
     const r = await ai.models.generateContent({ model, contents: "Responde solo: OK" });
     console.log(`key #${i + 1} ${mask} · ${model}: ✓ ${r.text?.trim()}`);
-  } catch (e: any) {
-    console.log(`key #${i + 1} ${mask} · ${model}: ✗ ${e?.status ?? ""} ${String(e?.message ?? e).slice(0, 140)}`);
+  } catch (e) {
+    const err = e as { status?: number; message?: string };
+    console.log(`key #${i + 1} ${mask} · ${model}: ✗ ${err?.status ?? ""} ${String(err?.message ?? e).slice(0, 140)}`);
   }
 }

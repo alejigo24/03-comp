@@ -71,7 +71,9 @@ export const construir_payload = tool({
     if (!r.ok) return errJson(r.error);
     if (!r.validacion.apta) return errJson(`El caso tiene bloqueos (${codigos(r.validacion.bloqueos).join(", ")}): no se construye la OC.`, { bloqueos: r.validacion.bloqueos });
     const id = resolverCaso(c);
-    if (r.validacion.confirmaciones.length) marcarPendiente(ctx.sessionId, id);
+    // Una OC ya creada no vuelve a quedar pendiente de confirmación.
+    const yaCreada = await new MockSapAdapter(ctx.directory).buscarOrdenPorReferencia(r.paquete.solicitud.solicitud_id);
+    if (r.validacion.confirmaciones.length && !yaCreada) marcarPendiente(ctx.sessionId, id);
     const out = armarPayload(ctx.directory, id, r.paquete, r.validacion.derivados, r.validacion.confirmaciones, null);
     return out.ok ? okJson({ ...out.data, confirmaciones_pendientes: r.validacion.confirmaciones }) : errJson(out.error);
   },
