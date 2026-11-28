@@ -36,6 +36,7 @@
   .tool { align-self: flex-start; width: 85%; border: 1px solid var(--line); border-left: 3px solid var(--muted); border-radius: 8px; background: var(--panel); font-size: 13px; }
   .tool summary { padding: 7px 12px; cursor: pointer; display: flex; gap: 8px; align-items: center; }
   .tool .name { font-family: ui-monospace, Consolas, monospace; font-weight: 600; }
+  .tool .resumen { color: var(--muted); font-size: 12.5px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; flex: 1; min-width: 0; }
   .tool.ok { border-left-color: var(--ok); } .tool.fail { border-left-color: var(--err); }
   .tool pre { margin: 0; padding: 10px 12px; background: var(--code); max-height: 320px; overflow: auto; font-size: 12px; border-top: 1px solid var(--line); }
   .confirm { align-self: stretch; border: 2px solid var(--warn); background: var(--warn-soft); border-radius: 12px; padding: 14px 16px; }
@@ -120,6 +121,39 @@ function add(el) { $("empty")?.remove(); $("thread").appendChild(el); $("scroll"
 function div(cls, html) { const d = document.createElement("div"); d.className = cls; d.innerHTML = html; return d; }
 const toolCards = {};
 
+// "Resultado resumido" (PRD 6.1): una línea legible junto al nombre de la herramienta; el JSON completo queda al desplegar.
+function resumenTool(ok, out) {
+  const o = out && typeof out === "object" ? out : {};
+  const cods = (l) => (Array.isArray(l) ? l.map((x) => (x && x.codigo) || x).join(", ") : "");
+  if (!ok) {
+    if (o.requiere_confirmacion) return "requiere confirmación" + (cods(o.confirmaciones) ? ": " + cods(o.confirmaciones) : "");
+    return String(o.error || out || "error").slice(0, 110);
+  }
+  if (o.numero_oc) return "OC " + o.numero_oc + (o.idempotente ? " (idempotente, ya existía)" : "") + (o.retroactiva ? " · retroactiva" : "");
+  if ("apta" in o) {
+    const p = [o.apta ? "apta" : "bloqueada"];
+    if (o.bloqueos && o.bloqueos.length) p.push("bloqueos: " + cods(o.bloqueos));
+    if (o.confirmaciones && o.confirmaciones.length) p.push(o.confirmaciones.length + " confirmación(es): " + cods(o.confirmaciones));
+    if (o.retroactiva) p.push("retroactiva");
+    return p.join(" · ");
+  }
+  if (o.clasificacion) return o.clasificacion + (o.requiere_revision && o.requiere_revision.length ? " · revisión: " + o.requiere_revision.join(", ") : "") + (o.id_contrato_existente ? " · " + o.id_contrato_existente : "");
+  if (o.accion && o.id_contrato) return o.accion + " → " + o.id_contrato;
+  if ("listo_para_firma" in o) return o.listo_para_firma ? "listo para firma" : "bloqueado: " + ((o.checklist && o.checklist.bloqueos) || []).join("; ");
+  if (Array.isArray(o.llenos)) return o.llenos.length + " llenos · " + (o.faltantes || []).length + " faltantes · " + (o.requiere_confirmacion || []).length + " por confirmar";
+  if (Array.isArray(o.mensajes)) return o.mensajes.length + " mensaje(s) pendiente(s)";
+  if (Array.isArray(o.casos)) return o.casos.length + " caso(s): " + o.casos.join(", ");
+  if (Array.isArray(o.vencen)) return o.vencen.length + " vencen ≤ 60 días · " + (o.polizas_pendientes || []).length + " pólizas pendientes · " + (o.registrados_desde_corte || []).length + " registrados desde el corte";
+  if (o.orden && o.orden.proveedor) return "OC lista para SAP · " + o.orden.proveedor.nombre + (o.total ? " · $" + Number(o.total).toLocaleString("es-CO") : "");
+  if (o.sha256) return "evidencia " + (o.ruta || "") + " · sha256 " + o.sha256.slice(0, 10) + "…";
+  if (o.solicitud && o.solicitud.solicitud_id) return o.solicitud.solicitud_id + " · " + o.solicitud.proveedor_nombre + ((o.faltantes || []).length ? " · faltan: " + o.faltantes.join(", ") : "");
+  if (o.tipo_documento) return o.tipo_documento + " " + ((o.id_contrato && o.id_contrato.valor) || "sin número") + " · " + ((o.cliente && o.cliente.valor) || "");
+  if (o.formato && Array.isArray(o.campos)) return (o.cliente || "") + " · " + o.pais + " · " + o.formato + " · " + o.campos.length + " campos";
+  if (o.formato && o.ruta) return o.formato + " → " + o.ruta;
+  if (o.ruta) return o.ruta;
+  return "ok";
+}
+
 function render(events) {
   for (const e of events) {
     if (e.type === "text") add(div("msg bot", md(e.text)));
@@ -134,6 +168,8 @@ function render(events) {
       d.classList.add(e.ok ? "ok" : "fail");
       const needs = !e.ok && e.output && e.output.requiere_confirmacion;
       d.querySelector(".st").textContent = e.ok ? "ok" : needs ? "requiere confirmación" : "error";
+      const rs = document.createElement("span"); rs.className = "resumen"; rs.textContent = resumenTool(e.ok, e.output); rs.title = rs.textContent;
+      d.querySelector("summary").appendChild(rs);
       d.insertAdjacentHTML("beforeend", `<pre>${esc(typeof e.output === "string" ? e.output : JSON.stringify(e.output, null, 2))}</pre>`);
     } else if (e.type === "confirmation_required") {
       const c = add(div("confirm", `<h3>✋ Confirmación humana requerida · ${esc(e.caso || e.name)}</h3>
