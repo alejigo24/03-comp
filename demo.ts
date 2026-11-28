@@ -83,3 +83,12 @@ await procesar("sol-999");
 console.log("\n━━ Resumen ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━");
 console.table(resumen);
 console.log("\nout/control.csv:\n" + readFileSync(join(outDir, "control.csv"), "utf8"));
+
+// Bonus 9.4: modulo/ debe ser idéntico a lo que usa la app (no copias divergentes).
+const { piezasModulo } = await import("./scripts/build-modulo.js");
+const divergentes = Object.entries(piezasModulo())
+  .filter(([ruta, c]) => readFileSync(join(directory, ruta), "utf8").replace(/\r\n/g, "\n") !== c)
+  .map(([ruta]) => ruta);
+console.log(divergentes.length ? `✗ modulo/ desactualizado: ${divergentes.join(", ")}` : "✓ modulo/ coincide con agent/prompt.md, src/knowledge y src/tools");
+const modTools = await import("./modulo/tools/oc.js");
+console.log(`✓ modulo/tools/oc.ts exporta: ${Object.keys(modTools).map((k) => `oc_${k}`).join(", ")}`);
