@@ -1,7 +1,7 @@
 import { existsSync, readFileSync } from "node:fs";
 import { randomUUID } from "node:crypto";
 import { executeTool, type AnyTool, type ToolResult } from "./tool.js";
-import { procesarMensajeUsuario } from "./confirmaciones.js";
+import { pendientesDe, procesarMensajeUsuario } from "./confirmaciones.js";
 import { registrarLog } from "../domain/orden.js";
 import { availableProviders, createProvider, defaultProvider, LLMError, type LLMProvider, type ProviderId, type ToolCall, type ToolOutcome } from "../llm/index.js";
 
@@ -85,6 +85,12 @@ export class Agent {
     const events = await this.loop(s);
     // Si el primer paso falló por la API, se deshace el mensaje para poder reintentar limpio (CA5: la sesión no muere).
     if (events.length && events.every((e) => e.type === "error") && s.history.length === mark + 1) s.history.length = mark;
+    // CA3: si el turno termina con casos pendientes de confirmación, el front debe resaltarlo.
+    const yaMostrados = new Set(events.flatMap((e) => (e.type === "confirmation_required" ? [e.caso] : [])));
+    for (const caso of pendientesDe(sessionId)) {
+      if (yaMostrados.has(caso)) continue;
+      events.push({ type: "confirmation_required", id: `pend-${caso}`, name: "oc_crear", caso, summary: resumenConfirmaciones(events, caso) });
+    }
     return this.emit(s, events);
   }
 
@@ -128,6 +134,20 @@ export class Agent {
     events.push({ type: "error", message: `Se alcanzó el tope de ${this.maxIterations} iteraciones en este turno. Pide al agente que resuma lo que tiene y lo que falta.` });
     return events;
   }
+}
+
+/** Toma las confirmaciones del último oc_validar / oc_construir_payload del caso en este turno. */
+function resumenConfirmaciones(events: AgentEvent[], caso: string): string {
+  const llamadas = new Map(events.flatMap((e) => (e.type === "tool_call" ? [[e.id, e.input] as const] : [])));
+  for (const e of [...events].reverse()) {
+    if (e.type !== "tool_result" || !e.ok) continue;
+    const input = llamadas.get(e.id) as { caso?: string } | undefined;
+    if (!input?.caso || !input.caso.toLowerCase().includes(caso.replace("sol-", ""))) continue;
+    const out = e.output as { confirmaciones?: { codigo: string; detalle: string }[]; confirmaciones_pendientes?: { codigo: string; detalle: string }[] };
+    const lista = out.confirmaciones ?? out.confirmaciones_pendientes;
+    if (lista?.length) return lista.map((c) => `${c.codigo}: ${c.detalle}`).join("\n");
+  }
+  return "El caso tiene excepciones que requieren tu confirmación antes de crear la OC.";
 }
 
 function pideConfirmacion(r: ToolResult): { caso: string; resumen: string } | null {

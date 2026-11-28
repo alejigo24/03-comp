@@ -137,9 +137,7 @@ function render(events) {
       d.insertAdjacentHTML("beforeend", `<pre>${esc(typeof e.output === "string" ? e.output : JSON.stringify(e.output, null, 2))}</pre>`);
     } else if (e.type === "confirmation_required") {
       const c = add(div("confirm", `<h3>✋ Confirmación humana requerida · ${esc(e.caso || e.name)}</h3>
-        <div>${md(e.summary.split("
-").map((x) => "- " + x).join("
-"))}</div>
+        <div>${md(e.summary.split(String.fromCharCode(10)).map((x) => "- " + x).join(String.fromCharCode(10)))}</div>
         <p style="font-size:13px;margin:6px 0 0">La OC no se crea hasta que respondas. Tu respuesta se envía como mensaje al agente.</p>
         <div class="actions"><input placeholder="Comentario (opcional)"/><button class="primary">Confirmo</button><button class="danger">No confirmo</button></div>`));
       c.dataset.pending = "1"; c.dataset.caso = e.caso || "";
